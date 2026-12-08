@@ -31,11 +31,12 @@ class LocalApi {
   // dir: TwinDesk's own folder (userData). actions: {status() → {connected, device}, send(paths) →
   // 'sent'|'queued'|null, clipboard(text)}, and in Multi-device debug: {devices() → Promise<[…]>,
   // ask(to, op, args) → Promise<{ok, data, bin?}>}. Any of them may answer a promise.
-  constructor({ dir, actions, runtime }) {
+  constructor({ dir, actions, runtime, agentGateway }) {
     this.dir = dir;
     this.runtime = runtime || ''; // the launcher's runtime (default: this process's own binary)
     this.notify = '';
     this.actions = actions;
+    this.agentGateway = agentGateway || null;
     this.server = null;
     this.port = 0;
     this.token = '';
@@ -51,7 +52,7 @@ class LocalApi {
     this.token = crypto.randomBytes(24).toString('hex');
     const server = http.createServer((req, res) => this._handle(req, res));
     server.headersTimeout = 10000;
-    server.requestTimeout = 15000;
+    server.requestTimeout = 70000; // allows /v2/events long-poll (50 s) and confirmation waits (45 s)
     this.server = server;
     return new Promise((resolve, reject) => {
       server.once('error', (e) => { this.server = null; reject(e); });
@@ -61,6 +62,9 @@ class LocalApi {
           fs.writeFileSync(this.file, JSON.stringify({ url: `http://127.0.0.1:${this.port}/v1/`, port: this.port, key: this.token }, null, 2) + '\n', { mode: 0o600 });
           try { fs.chmodSync(this.file, 0o600); } catch (_) { /* Windows: the user's own folder */ }
         } catch (e) { console.error('[api] ' + e.message); }
+        if (this.agentGateway && this.agentGateway.store.enabled) {
+          try { this.agentGateway.store.writeServerInfo(this.port); } catch (e) { console.error('[api] agents: ' + e.message); }
+        }
         this._launcher();
         resolve(this.port);
       });
@@ -73,6 +77,9 @@ class LocalApi {
     this.port = 0;
     this.token = '';
     try { fs.rmSync(this.file, { force: true }); } catch (_) {}
+    if (this.agentGateway) {
+      try { this.agentGateway.store.removeServerInfo(); } catch (_) {}
+    }
     return new Promise((resolve) => (s ? s.close(() => resolve()) : resolve()));
   }
 
@@ -112,9 +119,12 @@ class LocalApi {
     if (h.origin || h['sec-fetch-site'] || h['sec-fetch-mode'] || h.referer) return send(403, { error: 'not from a browser' });
     const host = String(h.host || '').toLowerCase();
     if (host !== `127.0.0.1:${this.port}` && host !== `localhost:${this.port}`) return send(403, { error: 'host' });
+    const rawUrl = String(req.url || '');
+    const urlPath = rawUrl.split('?')[0];
+    if (urlPath.startsWith('/v2/')) return this._handleV2(req, res, send, rawUrl, urlPath);
     const auth = /^Bearer ([0-9a-f]{48})$/i.exec(String(h.authorization || ''));
     if (!auth || !this.token || !crypto.timingSafeEqual(Buffer.from(auth[1].toLowerCase()), Buffer.from(this.token))) return send(401, { error: 'key' });
-    const route = `${req.method} ${String(req.url || '').split('?')[0]}`;
+    const route = `${req.method} ${urlPath}`;
     const answer = (p) => Promise.resolve(p).then((v) => send(200, v), (e) => send(500, { error: e.message || String(e) }));
     if (route === 'GET /v1/status') return answer(this.actions.status());
     if (route === 'GET /v1/layout') {
@@ -183,3 +193,63 @@ class LocalApi {
 }
 
 module.exports = { LocalApi, FILE };
+
+LocalApi.prototype._handleV2 = function (req, res, send, rawUrl, urlPath) {
+  if (!this.agentGateway) return send(404, { ok: false, error: { code: 'AGENT_ACCESS_OFF', message: 'AI agent access is not enabled.' } });
+  const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
+  const token = m ? m[1] : '';
+  const auth = this.agentGateway.authenticate(token);
+  if (auth.error) return send(auth.error.error.code === 'AGENT_ACCESS_OFF' ? 503 : 401, auth.error);
+  const client = auth.client;
+  const channel = String(req.headers['x-twindesk-channel'] || 'http').slice(0, 24);
+
+  if (req.method === 'GET' && urlPath === '/v2/status') {
+    return send(200, { ok: true, result: this.agentGateway.statusForClient(client) });
+  }
+  if (req.method === 'GET' && urlPath === '/v2/actions') {
+    return send(200, { ok: true, result: { actions: this.agentGateway.actionsForClient(client) } });
+  }
+  if (req.method === 'GET' && urlPath.startsWith('/v2/actions/')) {
+    const id = decodeURIComponent(urlPath.slice('/v2/actions/'.length));
+    const found = this.agentGateway.actionsForClient(client).find((a) => a.id === id || a.tool === id);
+    if (!found) return send(404, { ok: false, error: { code: 'UNKNOWN_ACTION', message: `Unknown or unpermitted action "${id}".` } });
+    return send(200, { ok: true, result: found });
+  }
+  if (req.method === 'GET' && urlPath === '/v2/events') {
+    const u = new URL(rawUrl, 'http://127.0.0.1');
+    const since = u.searchParams.has('since') ? Number(u.searchParams.get('since')) : null;
+    const waitS = u.searchParams.has('wait') ? Number(u.searchParams.get('wait')) : 25;
+    const kinds = u.searchParams.has('kinds') ? u.searchParams.get('kinds').split(',').filter(Boolean) : null;
+    this.agentGateway.events.wait({
+      since: Number.isInteger(since) ? since : null,
+      waitS,
+      kinds,
+      filter: (ev) => !ev.device || !client.devices || client.devices.includes(ev.device),
+    }).then((r) => send(200, { ok: true, result: r }), (e) => send(500, { ok: false, error: { code: 'UNSUPPORTED', message: e.message } }));
+    return;
+  }
+  if (req.method === 'POST' && urlPath.startsWith('/v2/actions/')) {
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return send(415, { ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'JSON only' } });
+    const actionId = decodeURIComponent(urlPath.slice('/v2/actions/'.length));
+    let size = 0;
+    const parts = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { send(413, { ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'too large' } }); req.destroy(); return; }
+      parts.push(c);
+    });
+    req.on('end', () => {
+      if (size > MAX_BODY) return;
+      let body;
+      try { body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch (_) { return send(400, { ok: false, error: { code: 'INVALID_ARGUMENTS', message: 'bad JSON' } }); }
+      if (!body || typeof body !== 'object') body = {};
+      const confirmationId = typeof body.confirmation_id === 'string' ? body.confirmation_id : null;
+      const args = { ...body };
+      delete args.confirmation_id;
+      this.agentGateway.invoke({ token, channel, actionId, args, confirmationId })
+        .then((r) => send(r.ok ? 200 : 400, r), (e) => send(500, { ok: false, error: { code: 'UNSUPPORTED', message: e.message } }));
+    });
+    return;
+  }
+  return send(404, { ok: false, error: { code: 'UNKNOWN_ACTION', message: 'not found' } });
+};

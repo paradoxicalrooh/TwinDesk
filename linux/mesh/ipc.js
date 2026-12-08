@@ -33,6 +33,8 @@ function setupIpc(ctx) {
   }, () => ctx.onLook && ctx.onLook()));
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.phoneHub().act(r));
+  handle('agentsAction', (op, payload) => ctx.agentRuntime ? ctx.agentRuntime().action(op, payload) : { ok: false, error: 'Not ready' });
+  handle('agentConfirmReply', (id, decision) => ctx.agentRuntime ? ctx.agentRuntime().replyConfirm(id, decision) : false);
 
   const pairWith = (d) => {
     discovery.clearInvite(d.id);

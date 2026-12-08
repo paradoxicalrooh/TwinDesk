@@ -40,6 +40,8 @@ function setupIpc(ctx) {
   }, () => ctx.onLook && ctx.onLook()));
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.hub().act(r));
+  handle('agentsAction', (op, payload) => ctx.agentRuntime ? ctx.agentRuntime().action(op, payload) : { ok: false, error: 'Not ready' });
+  handle('agentConfirmReply', (id, decision) => ctx.agentRuntime ? ctx.agentRuntime().replyConfirm(id, decision) : false);
 
   // via: one of its routes (Found nearby lists each network it is on), else the best one.
   const pairWith = (d, via) => {

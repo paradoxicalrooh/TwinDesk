@@ -111,6 +111,7 @@ object Notify {
             .setSmallIcon(R.drawable.ic_stat)
             .setContentIntent(openApp(ctx))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setShowWhen(false)
         when {
             h != null -> {
@@ -544,6 +545,7 @@ object Notify {
                 .setContentTitle(title.ifEmpty { app })
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .build(),
         )

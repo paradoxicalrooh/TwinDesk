@@ -180,6 +180,7 @@ let terminal = null; // only while Terminal is on (loadTerminal)
 let phoneServer = null; // the phones' session (PhoneLink), for features loaded later
 let fileDrop = null;
 let localApi = null; // General › Local API (shared/localapi.js), made with fileDrop
+let agentRuntime = null; // General › AI agents (shared/agent-runtime.js)
 let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves), made when first opened
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let smb = null;
@@ -367,7 +368,36 @@ function start() {
       clipboard: (text) => require('electron').clipboard.writeText(text),
       taskAlerts, // terminal task alerts to the phones (shared/task-alerts.js, bin/twindesk-notify)
     } });
-    if (settings.app.localApi) applyLocalApi();
+    agentRuntime = require('../shared/agent-runtime.js').createAgentRuntime({
+      userDataDir: app.getPath('userData'),
+      version: app.getVersion(),
+      singlePeer: () => {
+        const snap = link.snapshot();
+        const linked = snap.link && snap.link.state === 'connected';
+        const s = snap.session || {};
+        if (linked) {
+          return { id: s.id || s.name || 'peer', name: s.name || peerName(), os: link.peerOs || s.os || 'unknown', connected: true, battery: phone && phone.view && phone.view.info ? phone.view.info.battery : null, charging: phone && phone.view && phone.view.info ? phone.view.info.charging : null };
+        }
+        if (phone && phone.view && phone.view.connected) {
+          return { id: phone.view.connected.id, name: phone.view.connected.name, os: phone.view.connected.os || 'android', connected: true, battery: phone.view.info ? phone.view.info.battery : null, charging: phone.view.info ? phone.view.info.charging : null };
+        }
+        return null;
+      },
+      notifs: () => notifs,
+      chats: () => chats,
+      devctl: () => devctl,
+      phoneHub: loadHub,
+      clipboard: require('electron').clipboard,
+      fileDrop: () => fileDrop,
+      taskAlerts,
+      wake: () => wake,
+      deck: () => loadDeck(),
+      pcLock: () => helper && helper.request && helper.request('lock', {}),
+      sendConfirm: (req) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('agent:confirm', req); },
+      onChange: () => { applyLocalApi(); pushState(); },
+    });
+    localApi.agentGateway = agentRuntime.gateway;
+    if (settings.app.localApi || agentRuntime.store.enabled) applyLocalApi();
   }
   screen.fileDrop = fileDrop;
   apps = new Apps({ link, allowed: () => settings.macApps.on, getLanguage: () => i18n.locale, getMonitor: () => screen.win, popup: (kind, text) => hud && hud.show(kind, text), peerName, onChange: pushState, onWatch: () => screen.policy() });
@@ -544,7 +574,7 @@ function start() {
     deck: () => loadDeck(),
     get fileRecv() { return fileRecv; },
     clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
-    iosSign: () => iosSign, devctl: () => devctl, chats: () => chats, explorer: () => explorer, qrPair: qrPairView, adbQr: adbQrDo, link, discovery, screen, clip, kvm, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
+    iosSign: () => iosSign, devctl: () => devctl, agentRuntime: () => agentRuntime, chats: () => chats, explorer: () => explorer, qrPair: qrPairView, adbQr: adbQrDo, link, discovery, screen, clip, kvm, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
     get rezume() { return rezume; }, loadReZume,
     get phone() { return phone; }, get phoneViews() { return phoneViews; }, get camShare() { return camShare; }, get vcam() { return vcam; }, get phoneRemote() { return phoneRemote; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, get phoneDrive() { return phoneDrive; }, get terminal() { return terminal; }, loadRemote, setCamera, loadNowPlaying, loadBtAudio, loadMic, loadTerminal, connectPhoneDev, cancelPhoneInvite, hub: loadHub,
     get proximityLock() { return proximityLock; },
@@ -1453,7 +1483,8 @@ function enginesView() {
 function applyLocalApi() {
   if (!localApi) return;
   if (!settings.app.localApi && taskAlerts) taskAlerts.clear(); // no watch outlives the API
-  localApi.apply(!!settings.app.localApi).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
+  const want = !!settings.app.localApi || !!(agentRuntime && agentRuntime.store.enabled);
+  localApi.apply(want).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
 }
 
 function buildState() {
@@ -1493,6 +1524,7 @@ function buildState() {
     about: about || (about = aboutInfo(app)), // About page: this app and this computer
     updates: updates ? updates.view : null,
     localApi: localApi ? localApi.view() : null,
+    agents: agentRuntime ? agentRuntime.view() : null,
     firewall: fw,
     audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null, own: ownSound ? ownSound.view() : null },
     pcScreen: pcScreen.view(),

@@ -10,6 +10,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const P = require('../shared/protocol.js');
 const { IconsIn } = require('../shared/notificon.js');
+const { NotifGuard, isOwn } = require('../shared/notif-guard.js');
 const { actionsOf, withPhoneActions, hidden, present } = require('../shared/notifacts.js');
 const { richOf, popupOn } = require('../shared/notifpop.js');
 const { otpOf } = require('../shared/otp.js');
@@ -29,6 +30,7 @@ class Notifs extends EventEmitter {
     this.sent = 0;
     this.shown = 0;
     this.live = new Set(); // shown toasts, kept alive until closed
+    this.guard = new NotifGuard(); // loop breaker for repeated notifications
     this.echoes = []; // {title, body, until}: shown here from the other side, never sent back
 
     const link = this.link;
@@ -159,6 +161,8 @@ class Notifs extends EventEmitter {
     const now = Date.now();
     this.echoes = this.echoes.filter((e) => e.until > now);
     if (this.echoes.some((e) => e.title === str(ev.title, 200) && str(ev.body).includes(e.body))) return;
+    if (isOwn(app, ev.appName)) return;
+    if (this.guard.repeat('out', app, ev.title, ev.body)) return;
     this.apps.set(app, { app, appName: str(ev.appName, 100) || app, at: Date.now() });
     if (this.apps.size > 60) this.apps.delete(this.apps.keys().next().value);
     if (this.webWant && !this.cfg.muted.includes(app)) {
@@ -177,6 +181,7 @@ class Notifs extends EventEmitter {
   // Desktop notifications have no subtitle: the first line is "<appName> · <peer>".
   _show(m) {
     if (!this.cfg.receive || hidden(this, m)) return; // an app set to Hide: not kept either
+    if (this.guard.repeat('in', m.app, m.title, m.body)) return;
     const peer = this.peerName();
     const appName = str(m.appName, 100);
     const title = str(m.title, 200) || appName || peer;

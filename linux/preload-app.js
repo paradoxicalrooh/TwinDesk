@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('macshare', {
   onGo: (fn) => ipcRenderer.on('go', (_e, tab) => fn(tab)),
   hub: call('hub'), // Calls, Messages and Photos (shared/phonehub.js)
   onHub: (fn) => ipcRenderer.on('hub', (_e, m) => fn(m)), // the phone's answers for them
+  agentsAction: call('agentsAction'),
+  agentConfirmReply: call('agentConfirmReply'),
+  onAgentConfirm: (fn) => ipcRenderer.on('agent:confirm', (_e, req) => fn(req)),
   onCamPreview: (fn) => ipcRenderer.on('vcam:preview', (_e, buf) => fn(buf)), // Camera › the picture (a JPEG)
   pair: call('pair'),
   connectAddress: call('connectAddress'),

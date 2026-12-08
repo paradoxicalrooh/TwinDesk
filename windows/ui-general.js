@@ -118,6 +118,7 @@ UI.tab({
     const notifyRow = UI.row(t('Task alerts'), '', [UI.button(t('Copy'), () => notifyCmd && api.copyText(notifyCmd), 'small')], { literalHint: true });
     notifyRow.hidden = true;
     const engines = UI.enginesRows(); // Engines in use, while connected (shared/ui-engines.js)
+    const agents = UI.agentsCard ? UI.agentsCard() : { card: null, update() {} }; // General › AI agents (shared/ui-agents.js)
     const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Modules (shared/ui-modules.js; not in Multi-device)
     const portable = UI.portableCard ? UI.portableCard() : { card: null, update() {} }; // TwinDesk Portable (shared/ui-portable.js)
     // Debug (shared/ui-debug.js, Multi-device): its page opens from here instead of the sidebar.
@@ -158,6 +159,7 @@ UI.tab({
       relayCard ? relayCard.el : null, // your own relay (shared/ui-relay.js)
       UI.card(t('This computer'), [deviceRow, helperRow, vddRow]),
       UI.card(t('Connections'), [pingRow, apiRow, notifyRow]),
+      ...(agents.card ? [agents.card] : []),
       ...(modules.card ? [modules.card] : []),
       UI.card(t('Advanced'), [protoRow, ...(api.setEncoder ? [encRow] : []), ...engines.rows]),
       debugCard,
@@ -168,6 +170,7 @@ UI.tab({
       debugCard.hidden = !(UI.tabs || []).some((d) => d.id === 'debug'); // the Debug module, in Multi-device
       debugPill.hidden = !(s.debug && s.debug.debuggedBy && s.debug.debuggedBy.length); // someone debugging this computer now
       engines.update(s);
+      agents.update(s);
       modules.update(s);
       portable.update(s);
       if (s.app) {

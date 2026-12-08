@@ -159,7 +159,7 @@
     id: 'fullkvm',
     order: 96,
     bottom: true, // with Phone unlock, Multi-device, General and About: not one of the pages Arrange moves (shared/ui-arrange.js)
-    for: ['computer'], // this computer's own; not with a phone, a tablet or a TV in session
+    for: ['computer', 'android', 'ios'], // this computer's own service; Phone unlock needs it when a phone is in session
     icon: 'fullkvm', // the icon sets (windows/ and linux/ui-kit.js, mac/control.js)
     title: TITLE,
     color: COLOR,

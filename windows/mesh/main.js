@@ -201,6 +201,7 @@ let sshd = null;
 let kvm = null;
 let dbg = null; // Debug (shared/debug-start.js): this computer's tools and the mesh's
 let localApi = null; // General › Local API (shared/localapi.js), with Debug's calls
+let agentRuntime = null; // General › AI agents (shared/agent-runtime.js)
 let meshLayoutApi = null; // GET/POST /v1/layout (shared/mesh-layout-api.js)
 let layoutWatch = null; // multi.json hot-reload (shared/multi-layout-watch.js)
 let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves), made when first opened
@@ -519,7 +520,26 @@ function start() {
       debug: dbg.api,
       taskAlerts, // terminal task alerts to the phones (shared/task-alerts.js, bin/twindesk-notify)
     } });
-    if (settings.app.localApi) applyLocalApi();
+    agentRuntime = require('../../shared/agent-runtime.js').createAgentRuntime({
+      userDataDir: app.getPath('userData'),
+      version: app.getVersion(),
+      hub,
+      consent,
+      notifs: () => notifs,
+      chats: () => chats,
+      devctl: () => devctl,
+      phoneHub: loadHub,
+      clipboard: require('electron').clipboard,
+      fileDrop: () => fileDrop,
+      taskAlerts,
+      wake: () => wake,
+      deck: () => loadDeck(),
+      pcLock: () => helper && helper.request && helper.request('lock', {}),
+      sendConfirm: (req) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('agent:confirm', req); },
+      onChange: () => { applyLocalApi(); pushState(); },
+    });
+    localApi.agentGateway = agentRuntime.gateway;
+    if (settings.app.localApi || agentRuntime.store.enabled) applyLocalApi();
   }
   new PeerLogs({ bus: hub.bus, nameOf: (id) => { const s = hub.sessions.get(id); return s ? s.displayName() : id; }, dir: () => require('../../shared/applog.js').dir(), share: () => settings.mesh.shareLogs !== false, collect: () => settings.mesh.collectLogs !== false }).start(); // the other devices' logs, copied here (docs/peer-logs.md)
   require('../../shared/applog.js').linkStats(() => kvm.linkSample()); // the link's line in the log every 30 s
@@ -735,7 +755,7 @@ function start() {
   const ipc = setupIpc({ showFileShelf, batteryAlerts, virtualDisplayId, iosScreen: (pid) => { const k = hub.mesh.known().find((x) => x.id === pid); return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone'))); }, dbg: () => dbg, loadDrive,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
     scanDocument: () => !!phonePhoto && phonePhoto.scan(), getDrive: () => drive, folders: () => folders, history: (r) => historyKeeper && historyKeeper.act(r), get fileRecv() { return fileRecv; }, clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
-    devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, ownSound: () => ownSound, unlocker: () => unlocker, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, explorer: () => explorer, hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
+    devctl: () => devctl, agentRuntime: () => agentRuntime, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, ownSound: () => ownSound, unlocker: () => unlocker, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, explorer: () => explorer, hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
     get phone() { return phone; }, get phoneViews() { return phone ? phone.views : null; }, get camShare() { return camShare; }, iosSign: () => iosSign, deck: () => loadDeck(), get phoneRemote() { return phoneRemote && phoneRemote.loaded ? phoneRemote : null; }, loadRemote, get rezume() { return rezume; }, loadReZume, rezumeWith: (id) => rzSolo && rzSolo.choose(id), get vcam() { return vcam; }, setCamera, setCameraFrom, get phoneDrive() { return phoneDrive; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, loadNowPlaying: () => nowPlaying, loadBtAudio, connectPhoneDev, cancelPhoneInvite, phoneHub: loadHub, loadMic,
     get proximityLock() { return proximityLock; },
     get net() { return net; }, applyNet, joinHotspot, applyMesh: () => autoJoin && autoJoin.schedule(),
@@ -1455,7 +1475,8 @@ let pushQueued = false;
 function applyLocalApi() {
   if (!localApi) return;
   if (!settings.app.localApi && taskAlerts) taskAlerts.clear(); // no watch outlives the API
-  localApi.apply(!!settings.app.localApi).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
+  const want = !!settings.app.localApi || !!(agentRuntime && agentRuntime.store.enabled);
+  localApi.apply(want).catch((e) => console.error('[api] ' + e.message)).then(() => pushState());
 }
 
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
@@ -1680,6 +1701,7 @@ function buildState() {
     mesh: { selectedId: hub.selectedId, connectedIds: hub.bus.connectedIds(), autoJoin: settings.mesh.autoJoin !== false, shareLogs: settings.mesh.shareLogs !== false, collectLogs: settings.mesh.collectLogs !== false },
     debug: dbg ? dbg.view() : null, // Debug tab (shared/debug-start.js)
     localApi: localApi ? localApi.view() : null, // General › Local API
+    agents: agentRuntime ? agentRuntime.view() : null, // General › AI agents
     found: discovery.list(),
     discovery: { ...discovery.status },
     addresses: ownAddresses(),

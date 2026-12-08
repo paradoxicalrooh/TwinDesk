@@ -96,9 +96,26 @@ namespace MacShare
         static void Loop()
         {
             long last = MaxId(); // only what arrives from now on
+            AutoResetEvent wake = new AutoResetEvent(false);
+            FileSystemWatcher watcher = null;
+            try
+            {
+                string dir = Path.GetDirectoryName(DbPath);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    watcher = new FileSystemWatcher(dir, "wpndatabase.db*");
+                    watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName;
+                    watcher.Changed += delegate { wake.Set(); };
+                    watcher.Created += delegate { wake.Set(); };
+                    watcher.EnableRaisingEvents = true;
+                }
+            }
+            catch (Exception) { watcher = null; }
+
             while (true)
             {
-                Thread.Sleep(1000);
+                wake.WaitOne(10000);
+                if (watcher != null) Thread.Sleep(150); // coalesce WAL flush writes
                 if (!on) { last = -1; continue; }
                 if (last < 0) { last = MaxId(); continue; }
                 try { last = Poll(last); }

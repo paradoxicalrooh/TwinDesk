@@ -97,6 +97,9 @@ class Notifs(core: Core) : Feature(core) {
     private val recentSent = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > 64
     }
+    private val recentIn = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > 128
+    }
 
     // The standard build (what people download) has no notification listener: Play Protect blocks
     // sideloaded apps with one. The computer installs the full build over it (adb, not checked).
@@ -379,9 +382,17 @@ class Notifs(core: Core) : Feature(core) {
                 val app = m.str("appName", 80).ifEmpty { m.str("app", 80) }
                 val title = m.str("title", 300)
                 val body = listOf(m.str("subtitle", 200), m.str("body", 1000)).filter { it.isNotEmpty() }.joinToString("\n")
-                Notify.fromComputer(core.ctx, m.str("id", 200), app, title, body, core.host?.name ?: tr("Computer"), iconIn(m))
+                val key = m.str("id", 200)
+                val now = System.currentTimeMillis()
+                val dedupKey = "$app|$title|$body"
+                val dup = synchronized(recentIn) {
+                    val last = recentIn[dedupKey] ?: 0L
+                    if (now - last < 15000L) true else { recentIn[dedupKey] = now; false }
+                }
+                if (dup) return true
+                Notify.fromComputer(core.ctx, key, app, title, body, core.host?.name ?: tr("Computer"), iconIn(m))
                 shown++
-                core.history.addNotif(m.str("id", 200), app, title, body, m.optLong("at")) // History.kt
+                core.history.addNotif(key, app, title, body, m.optLong("at")) // History.kt
             }
             // An answer typed on the computer (Overview, Messages' chat apps): through the app's own Reply.
             "notif.reply" -> {
@@ -468,7 +479,11 @@ class Notifs(core: Core) : Feature(core) {
         val k = minOf(1f, side.toFloat() / maxOf(b.width, b.height))
         val small = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
         val out = ByteArrayOutputStream()
-        small.compress(Bitmap.CompressFormat.JPEG, q, out)
+        try {
+            small.compress(Bitmap.CompressFormat.JPEG, q, out)
+        } finally {
+            if (small !== b) small.recycle()
+        }
         "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }.getOrNull()
 
