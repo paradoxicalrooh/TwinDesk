@@ -77,6 +77,7 @@ async function main() {
   for (const name of fs.readdirSync(path.join(ROOT, 'shared'))) {
     if (name === 'lang' || name === 'web' || name === 'airplay' || (FULL_KVM && name === 'fullkvm') || /\.(js|css|html)$/.test(name)) copy(path.join(ROOT, 'shared', name), path.join(STAGE, 'shared', name));
   }
+  if (fs.existsSync(path.join(ROOT, 'tools', 'twindesk-mcp'))) copy(path.join(ROOT, 'tools', 'twindesk-mcp'), path.join(STAGE, 'tools', 'twindesk-mcp'));
   // TwinDesk Web (shared/web/webwire.js): its server pieces, the page a browser loads (web/), and the
   // phone app's viewer and remote it reuses (android-web/).
   copy(path.join(ROOT, 'web'), path.join(STAGE, 'web'), (name) => name !== 'shortcuts-src');

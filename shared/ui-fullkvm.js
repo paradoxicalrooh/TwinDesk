@@ -159,7 +159,7 @@
     id: 'fullkvm',
     order: 96,
     bottom: true, // with Phone unlock, Multi-device, General and About: not one of the pages Arrange moves (shared/ui-arrange.js)
-    for: ['computer', 'android', 'ios'], // this computer's own service; Phone unlock needs it when a phone is in session
+    for: ['computer'], // this computer's own; not with a phone, a tablet or a TV in session
     icon: 'fullkvm', // the icon sets (windows/ and linux/ui-kit.js, mac/control.js)
     title: TITLE,
     color: COLOR,
@@ -328,10 +328,22 @@
       const uNote = UI.note('info', '');
       const mainCard = UI.card(t('Phone unlock'), [onRow, askRow]);
       const devCard = UI.card(t('Phones'), phones.els);
-      // Professional, but Login & UAC is off: its service carries the unlock.
+      // Professional, but Login & UAC is off: turn on its service right here without leaving Phone unlock.
+      const svcSeg = UI.segmented([
+        { value: 'off', label: t('Off') },
+        { value: 'simple', label: t('Signed in') },
+        { value: 'system', label: t('Always') },
+      ], async (mode) => {
+        if (!api || m.busy || (m.st && mode === m.st.mode)) return;
+        m.busy = true;
+        show();
+        try { m.st = await api.set(mode); } catch (e) { m.ust = { ...m.ust, error: String(e && e.message || e) }; }
+        m.busy = false;
+        m.refresh();
+      });
       const needCard = UI.card(t('Needs {page}', { page: t(TITLE) }), [
-        UI.row(t('Turn on {page} first', { page: t(TITLE) }), t('Phone unlock works through its system service: choose Signed in or Always there.'),
-          [UI.button(t('Open {page}', { page: t(TITLE) }), () => UI.go('fullkvm'), 'small primary')]),
+        UI.row(t('Turn on {page} first', { page: t(TITLE) }), t('Phone unlock works through its system service: choose Signed in (lock screen) or Always (login screen too).'),
+          [svcSeg.el]),
       ]);
       if (!api) {
         onSw.disable(true);
@@ -353,6 +365,10 @@
         const u = m.ust;
         const svcOn = !!(st && st.mode !== 'off');
         needCard.hidden = !st || svcOn;
+        if (st && svcSeg) {
+          svcSeg.set(st.mode || 'off');
+          for (const b of svcSeg.el.querySelectorAll('button')) b.disabled = m.busy;
+        }
         mainCard.hidden = !svcOn;
         const on = svcOn && !!u && !!u.enabled && !!u.allowPhones;
         devCard.hidden = !on;

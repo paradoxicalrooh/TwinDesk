@@ -103,6 +103,7 @@ class AgentStore {
       paused: !!c.paused,
       alwaysAllow: c.alwaysAllow || [],
       createdAt: c.createdAt || 0,
+      lastUsedAt: c.lastUsedAt || 0,
       hasTokenFile: fs.existsSync(path.join(this.dir, `${c.name}.token`)),
     }));
   }
@@ -210,6 +211,9 @@ class AgentStore {
   }
 
   recordActivity(entry) {
+    if (entry.clientId && this.state.clients[entry.clientId]) {
+      this.state.clients[entry.clientId].lastUsedAt = Date.now();
+    }
     this.state.activity.unshift({
       at: Date.now(),
       clientId: entry.clientId || '',
@@ -229,6 +233,11 @@ class AgentStore {
 
   recentActivity(limit = 50) {
     return this.state.activity.slice(0, Math.max(1, Math.min(200, limit)));
+  }
+
+  clearActivity() {
+    this.state.activity = [];
+    this._save();
   }
 
   _publicClient(c) {

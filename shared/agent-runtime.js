@@ -3,6 +3,7 @@
 // used by windows/mesh/main.js and linux/mesh/main.js without duplicating logic.
 'use strict';
 
+const path = require('path');
 const { AgentStore } = require('./agent-store.js');
 const { AgentGateway } = require('./agent-gateway.js');
 const { createAgentHandlers } = require('./agent-handlers.js');
@@ -155,9 +156,11 @@ function createAgentRuntime({ userDataDir, version, hub, singlePeer, consent, no
   }
 
   function view() {
+    const agentScript = path.resolve(__dirname, '..', 'tools', 'twindesk-mcp', 'agent.js');
     return {
       enabled: store.enabled,
       readOnly: store.readOnly,
+      agentScript,
       clients: store.listClients(),
       activity: store.recentActivity(20),
     };
@@ -194,6 +197,11 @@ function createAgentRuntime({ userDataDir, version, hub, singlePeer, consent, no
         const ok = store.removeClient(payload.id);
         onChange();
         return { ok };
+      }
+      if (op === 'clearActivity') {
+        store.clearActivity();
+        onChange();
+        return { ok: true };
       }
       return { ok: false, error: 'Unknown op' };
     } catch (e) {
