@@ -212,8 +212,8 @@ class Unlock(core: Core) : Feature(core) {
 
     // ---- the prompt (MainActivity calls it for the pending request, on screen) ----
 
-    fun prompt(act: Activity) {
-        val p = pending ?: return
+    fun prompt(act: Activity, onDone: (() -> Unit)? = null) {
+        val p = pending ?: run { onDone?.invoke(); return }
         dismiss()
         val sig: Signature
         val keyId: String
@@ -240,20 +240,31 @@ class Unlock(core: Core) : Feature(core) {
         val subtitle = if (p.user.isNotEmpty()) tr("As {user}", "user" to p.user) else ""
         val c = CancellationSignal()
         cancel = c
-        val b = BiometricPrompt.Builder(act).setTitle(title).setNegativeButton(tr("Cancel"), act.mainExecutor) { _, _ -> decline() }
+        val b = BiometricPrompt.Builder(act).setTitle(title).setNegativeButton(tr("Cancel"), act.mainExecutor) { _, _ ->
+            decline()
+            onDone?.invoke()
+        }
         if (subtitle.isNotEmpty()) b.setSubtitle(subtitle)
-        if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        if (Build.VERSION.SDK_INT >= 30) {
+            b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            b.setConfirmationRequired(true)
+        }
         runCatching {
             b.build().authenticate(BiometricPrompt.CryptoObject(sig), c, act.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    val s = result.cryptoObject?.signature ?: return decline()
+                    val s = result.cryptoObject?.signature ?: run { decline(); onDone?.invoke(); return }
                     core.bg.execute { finish(p, keyId, pub, s) }
+                    onDone?.invoke()
                 }
-                override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                override fun onAuthenticationError(code: Int, err: CharSequence) {
                     if (pending === p) decline()
+                    onDone?.invoke()
                 }
             })
-        }.onFailure { decline() }
+        }.onFailure {
+            decline()
+            onDone?.invoke()
+        }
     }
 
     private fun finish(p: Pending, keyId: String, pub: String, s: Signature) {
@@ -360,10 +371,27 @@ class Unlock(core: Core) : Feature(core) {
 
     private fun notifyAsk() = runCatching {
         val p = pending ?: return@runCatching
+        val launch = android.content.Intent(core.ctx, UnlockPromptActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        val tap = android.app.PendingIntent.getActivity(
+            core.ctx,
+            NOTE_ID,
+            launch,
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // Always post the notification (with fullScreenIntent) first; if the OS allows the
+        // background launch below, UnlockPromptActivity -> prompt() calls dismiss() immediately.
         channel().notify(NOTE_ID, Notification.Builder(core.ctx, CH).setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(if (p.enroll) tr("Add this phone to {name}?", "name" to shown(p.host)) else tr("Unlock {name}?", "name" to shown(p.host)))
             .setContentText(tr("Tap to confirm with your fingerprint"))
-            .setContentIntent(Notify.openApp(core.ctx)).setAutoCancel(true).setTimeoutAfter(30_000).build())
+            .setContentIntent(tap)
+            .setFullScreenIntent(tap, true)
+            .setAutoCancel(true).setTimeoutAfter(30_000).build())
+        if (android.provider.Settings.canDrawOverlays(core.ctx)) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (pending === p) runCatching { core.ctx.startActivity(launch) }
+            }
+        }
     }
 
     private fun dismiss() { runCatching { core.ctx.getSystemService(NotificationManager::class.java).cancel(NOTE_ID) } }
