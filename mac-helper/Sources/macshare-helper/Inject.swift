@@ -14,6 +14,9 @@ final class Injector {
   private var heldKeys = Set<UInt16>()         // non-modifier keys we pressed
   private var heldMods = Set<String>()         // modifier DOM codes we pressed
   private var capsLock = false
+  private var capsDown = false                 // Caps Lock held, while it also switches the input source
+  private var capsHold: DispatchWorkItem?      // ...not held long enough yet to turn Caps Lock on
+  private static let capsHoldSeconds = 0.4
   var heldButtons = Set<Int>()                 // P.BUTTON values
   /// Mission Control is ours. Remote pointers and keys are dropped. Restore clears the flag
   /// and does not press anything that holdRemoteForOverview already released.
@@ -179,10 +182,23 @@ final class Injector {
     let e = CGEvent(scrollWheelEvent2Source: source, units: lines ? .line : .pixel, wheelCount: 2,
                     wheel1: clamp(dy), wheel2: clamp(dx), wheel3: 0)
     e?.flags = flags
-    post(e)
+    // While capturing remote input (e.g. a moved-window in.wh), post marked wheel injections
+    // directly at session level so HID wheel filters cannot replace them without injectedMark.
+    if Capture.shared.capturing, let e = e {
+      e.setIntegerValueField(.eventSourceUserData, value: injectedMark)
+      e.post(tap: .cgSessionEventTap)
+      declareActivity()
+    } else {
+      post(e)
+    }
   }
 
-  func key(_ code: String, down: Bool) {
+  func nextInputSource() {
+    modsOnly = false
+    InputSources.next()
+  }
+
+  func key(_ code: String, down: Bool, preset: Bool = false) {
     if let kt = KeyCodes.system[code] { return systemKey(kt, down: down) }
     if code == "Space" {
       let held = Set(heldMods.map(Injector.kind))
@@ -201,7 +217,7 @@ final class Injector {
         tapMods.insert(code)
       } else if tapDown.remove(code) != nil && tapDown.isEmpty {
         let kinds = Set(tapMods.map(Injector.kind))
-        if modsOnly && (kinds == ["Fn"] || kinds == ["Alt", "Shift"] || kinds == ["Meta", "Shift"]) { InputSources.next() }
+        if !preset && modsOnly && (kinds == ["Fn"] || kinds == ["Alt", "Shift"] || kinds == ["Meta", "Shift"]) { InputSources.next() }
         modsOnly = false
       }
       if code == "Fn" { return } // only its tap means something (above)
@@ -219,6 +235,7 @@ final class Injector {
       return
     }
     if code == "CapsLock" {
+      if capsDown || InputSources.capsLockSwitches { return switchingCaps(down) }
       if down {
         capsLock.toggle()
         let e = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: true)
@@ -234,6 +251,45 @@ final class Injector {
     e?.flags = flags.union(KeyCodes.keyFlags(vk))
     if repeating { e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
     post(e)
+  }
+
+  /// macOS's "Use Caps Lock to switch to and from ABC" is on: a tap switches the input source, holding it
+  /// turns Caps Lock on, as on the Mac's own keyboard (#736). A tap is only known at the key-up.
+  private func switchingCaps(_ down: Bool) {
+    if down {
+      if capsDown { return } // repeats of a held key
+      capsDown = true
+      if lockLit() { _ = caps(set: false); return } // on: any press turns it off
+      let hold = DispatchWorkItem { [weak self] in
+        guard let self = self else { return }
+        self.capsHold = nil
+        _ = self.caps(set: true)
+      }
+      capsHold = hold
+      DispatchQueue.main.asyncAfter(deadline: .now() + Injector.capsHoldSeconds, execute: hold)
+      return
+    }
+    capsDown = false
+    guard let hold = capsHold else { return }
+    hold.cancel()
+    capsHold = nil
+    let e = CGEvent(keyboardEventSource: source, virtualKey: 0x39, keyDown: true)
+    e?.type = .flagsChanged
+    e?.flags = flags.union(.maskAlphaShift)
+    post(e)
+  }
+
+  /// The keyboard's own Caps Lock state, which our events' flags don't touch.
+  private func lockLit() -> Bool {
+    let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
+    if svc == 0 { return capsLock }
+    defer { IOObjectRelease(svc) }
+    var conn: io_connect_t = 0
+    guard IOServiceOpen(svc, mach_task_self_, UInt32(kIOHIDParamConnectType), &conn) == KERN_SUCCESS else { return capsLock }
+    defer { IOServiceClose(conn) }
+    var on = false
+    guard IOHIDGetModifierLockState(conn, Int32(kIOHIDCapsLockState), &on) == KERN_SUCCESS else { return capsLock }
+    return on
   }
 
   static func kind(_ code: String) -> String {
@@ -277,6 +333,9 @@ final class Injector {
       post(e)
     }
     heldKeys.removeAll()
+    capsHold?.cancel()
+    capsHold = nil
+    capsDown = false
     tapDown.removeAll()
     modsOnly = false
     swallowSpace = false
@@ -290,6 +349,13 @@ final class Injector {
 
 // The keyboard layouts and input methods the person enabled, as the input menu lists them.
 enum InputSources {
+  /// Keyboard settings' "Use Caps Lock to switch to and from ABC" (off or never set: false).
+  static var capsLockSwitches: Bool {
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+    guard let v = CFPreferencesCopyAppValue("TISRomanSwitchState" as CFString, kCFPreferencesAnyApplication) else { return false }
+    return (v as? NSNumber)?.boolValue ?? false
+  }
+
   private static let selectableProps: CFDictionary = [
     kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
     kTISPropertyInputSourceIsSelectCapable as String: true,
@@ -408,6 +474,54 @@ enum KeyLayout {
         guard st == noErr && len > 0 else { continue }
         let s = String(utf16CodeUnits: chars, count: len)
         out[code] = shift ? s : s.lowercased()
+      }
+    }
+    return out
+  }
+
+  /// The layout's dead keys (US International's ' ` ~ ^ ", Option+E on a US layout…) and what each makes with the key
+  /// pressed after it: ["Quote": ["KeyE": "é", "Shift+KeyE": "É", "Space": "'"], "Shift+Quote": […]]. A key is dead
+  /// when it types nothing and leaves a state for the next one (UCKeyTranslate). shared/keylayout.js composes with it,
+  /// so a phone gets é, not ' and e.
+  static func dead(sourceID: String? = nil) -> [String: [String: String]] {
+    var picked: TISInputSource?
+    if let sourceID {
+      let props = [kTISPropertyInputSourceID as String: sourceID] as CFDictionary
+      picked = (TISCreateInputSourceList(props, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    } else {
+      picked = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+    }
+    guard let src = picked,
+          let ptr = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return [:] }
+    let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+    var out: [String: [String: String]] = [:]
+    let keys = Array(typing) + ["Space"]
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
+      func translate(_ vk: UInt16, _ shift: Bool, _ state: inout UInt32) -> String? {
+        var len = 0
+        var chars = [UniChar](repeating: 0, count: 16)
+        let mods = shift ? UInt32(shiftKey >> 8) & 0xFF : 0
+        let st = UCKeyTranslate(layout, vk, UInt16(kUCKeyActionDown), mods, UInt32(LMGetKbdType()), 0, &state, chars.count, &len, &chars)
+        guard st == noErr else { return nil }
+        return len > 0 ? String(utf16CodeUnits: chars, count: len) : ""
+      }
+      for shift in [false, true] {
+        for code in keys {
+          guard let vk = KeyCodes.vk(code) else { continue }
+          var state: UInt32 = 0
+          guard let first = translate(vk, shift, &state), first.isEmpty, state != 0 else { continue }
+          let dead = state
+          var table: [String: String] = [:]
+          for shift2 in [false, true] {
+            for code2 in keys {
+              guard let vk2 = KeyCodes.vk(code2) else { continue }
+              var again = dead
+              if let s = translate(vk2, shift2, &again), !s.isEmpty { table[(shift2 ? "Shift+" : "") + code2] = s }
+            }
+          }
+          out[(shift ? "Shift+" : "") + code] = table
+        }
       }
     }
     return out

@@ -18,20 +18,24 @@ const ARG = '--send-files';
 const TO = '--send-to='; // the device, in Multi-device
 const SUFFIX = ' (TwinDesk).lnk';
 const OLD_SUFFIX = ' (MacShare).lnk'; // the app's old name: replaced by the new one
+const QR = 'qr'; // --send-to=qr: Share by QR code's window, sharing them (shared/qrshare-host.js)
+const QR_NAME = 'Share by QR code'; // its shortcut: "Share by QR code (TwinDesk)", paired or not
 
 class SendTo {
   // opts: fileDrop, link, peerName() → name | '', popup(kind, text, sub)
-  //   bus, nameOf(id): Multi-device (fileDrop is the FileDropSet: unit(id) sends to that device)
+  //   shown() → Send to has them (General › Right-click menu); bus, nameOf(id): Multi-device (fileDrop is the FileDropSet: unit(id) sends to that device)
   constructor(opts) {
     Object.assign(this, opts);
     this.dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo');
     this.key = null; // the shortcuts we made last ('' = none)
-    this.pending = null; // {paths, until, to}: started with --send-files before the link was up
+    this.pending = []; // [{paths, until, to}]: started with --send-files before the link was up; a queue, so a second Send to while away doesn't overwrite the first batch
     const flush = (id) => {
-      const p = this.pending;
-      if (!p || (p.to && p.to !== id)) return;
-      this.pending = null;
-      if (Date.now() < p.until) this._send(p.paths, p.to);
+      const keep = [];
+      for (const p of this.pending) {
+        if (p.to && p.to !== id) { keep.push(p); continue; } // another device's batch waits for its own welcome
+        if (Date.now() < p.until) this._send(p.paths, p.to);
+      }
+      this.pending = keep;
     };
     if (this.bus) this.bus.onPeer('welcome', (id) => flush(id));
     else this.link.on('welcome', () => flush(null));
@@ -43,6 +47,18 @@ class SendTo {
     const list = (Array.isArray(peers) ? peers : peers ? [{ id: '', name: peers }] : [])
       .map((p) => ({ id: String(p.id || '').replace(/[^A-Za-z0-9._-]/g, ''), name: String(p.name || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 80) }))
       .filter((p) => p.name);
+    list.push({ id: QR, name: QR_NAME, qr: true });
+    // One shortcut file per device: two computers can share a name (or one can be named like the
+    // QR entry), and Windows file names don't care about case, so a name already taken gets a
+    // number — else the later shortcut overwrites the earlier and sends to the wrong device.
+    const taken = new Set();
+    for (const p of list) {
+      let name = p.name;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = p.name + ' (' + n + ')';
+      p.name = name;
+      taken.add(name.toLowerCase());
+    }
+    if (this.shown && !this.shown()) list.length = 0; // switched off: ours go
     const key = list.map((p) => p.id + '=' + p.name).join('|');
     if (key === this.key) return;
     this.key = key;
@@ -56,7 +72,7 @@ class SendTo {
         const args = (app.isPackaged ? [] : [app.getAppPath()]).map((x) => (/\s/.test(x) ? '"' + x + '"' : x)).concat(ARG, p.id ? [TO + p.id] : []).join(' ');
         const file = path.join(this.dir, p.name + SUFFIX);
         const ok = shell.writeShortcutLink(file, fs.existsSync(file) ? 'replace' : 'create', {
-          target: launcher(), args, description: 'Send to ' + p.name + ' with TwinDesk', icon: process.execPath, iconIndex: 0,
+          target: launcher(), args, description: p.qr ? 'Share with a device without TwinDesk, by QR code' : 'Send to ' + p.name + ' with TwinDesk', icon: process.execPath, iconIndex: 0,
         });
         if (!ok) console.warn('[sendto] Windows refused the Send to shortcut');
       }
@@ -84,9 +100,10 @@ class SendTo {
       && !skip.has(path.resolve(a).toLowerCase()) && fs.existsSync(a)).slice(0, 1000);
     if (!paths.length) return true;
     const toArg = list.find((a) => typeof a === 'string' && a.startsWith(TO));
+    if (toArg === TO + QR) { require('../shared/qrshare-host.js').queue(paths); return true; }
     const to = toArg && this.bus ? toArg.slice(TO.length) : null;
     if (!(to ? this.bus.connectedIds().includes(to) : this.link.status.state === 'connected')) {
-      this.pending = { paths, until: Date.now() + 30000, to }; // sent once the link is up
+      this.pending.push({ paths, until: Date.now() + 30000, to }); // sent once the link is up
       this.popup('away', { key: 'Not connected yet' }, { key: 'Sending once {name} is connected', vars: { name: this._who(to) } });
       return true;
     }

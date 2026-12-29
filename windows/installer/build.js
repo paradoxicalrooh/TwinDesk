@@ -62,7 +62,9 @@ function copyDeps(names, seen = new Set()) {
 }
 
 async function main() {
-  if (STORE) delete process.env.TWINDESK_SIGNER_ANY_IPA; // ios-signer/build.cmd: TwinDesk's own IPA only
+  // ios-signer/build.cmd: any IPA the person picks in the Full KVM build only (it isn't signed); in the installer,
+  // TwinDesk Portable and the Store's copy, TwinDesk's own only.
+  if (FULL_KVM && !STORE) process.env.TWINDESK_SIGNER_ANY_IPA = '1'; else delete process.env.TWINDESK_SIGNER_ANY_IPA;
   // The helper needs Windows' C# compiler; elsewhere (a Mac) the installer reuses the .exe already
   // in windows-helper/bin/, e.g. one taken from the last release.
   if (process.platform === 'win32') {
@@ -79,7 +81,7 @@ async function main() {
   copy(WIN, path.join(STAGE, 'windows'), (name) => !SKIP.has(name));
   // Every shared module (a list missed new ones: the app then failed on its first require), and the
   // pages' styles and the call window (phonehub.css, callpop.html).
-  copy(path.join(ROOT, 'shared'), path.join(STAGE, 'shared'), (name) => name === 'lang' || name === 'web' || name === 'airplay' || name === 'playfair.wasm' || (FULL_KVM && name === 'fullkvm') || /\.(js|css|html)$/.test(name)); // airplay: the AirPlay receiver
+  copy(path.join(ROOT, 'shared'), path.join(STAGE, 'shared'), (name) => name === 'lang' || name === 'gi' || name === 'web' || name === 'airplay' || name === 'playfair.wasm' || /\.webp$/.test(name) || (FULL_KVM && name === 'fullkvm') || /\.(js|css|html)$/.test(name)); // airplay: the AirPlay receiver
   if (fs.existsSync(path.join(ROOT, 'tools', 'twindesk-mcp'))) copy(path.join(ROOT, 'tools', 'twindesk-mcp'), path.join(STAGE, 'tools', 'twindesk-mcp'));
   if (FULL_KVM) {
     for (const f of [path.join('windows-helper', 'bin', 'macshare-winhelper-agent.exe'), path.join('windows', 'fullkvm', 'bin', 'twindesk-fullkvm.exe')]) {
@@ -158,6 +160,7 @@ async function main() {
     copy(path.join(ROOT, 'mac', 'vendor', 'scrcpy-server'), path.join(STAGE, 'windows', 'vendor', 'scrcpy-server'));
   }
   // Mirroring › Skip adbd: the relay on the phone beside it (native/adb-relay).
+  copy(path.join(ROOT, 'mac', 'vendor', 'twindesk-callsound.jar'), path.join(STAGE, 'windows', 'vendor', 'twindesk-callsound.jar')); // a call's sound (shared/callsound.js)
   if (!fs.existsSync(path.join(WIN, 'vendor', 'twindesk-relay.jar'))) {
     copy(path.join(ROOT, 'mac', 'vendor', 'twindesk-relay.jar'), path.join(STAGE, 'windows', 'vendor', 'twindesk-relay.jar'));
   }
@@ -172,6 +175,10 @@ async function main() {
     name: pkg.name, productName: pkg.productName, version: pkg.version, description: pkg.description,
     license: pkg.license, author: 'inukaasith', main: 'windows/main.js', dependencies: pkg.dependencies,
   }, null, 2));
+
+  for (const p of ['windows/app.html', 'windows/mesh/app.html']) require('../../tools/join-scripts').join(STAGE, p); // a window reads a few files, not a hundred
+  const packed = await require('../../tools/make-apppack').make(STAGE);
+  console.log(`app.pack: ${packed.count} modules`); // a start reads one file, not hundreds (shared/apppack.js)
 
   for (const arch of ARCHS) await (STORE ? packStore(arch) : PORTABLE ? packPortable(arch) : pack(arch));
 }

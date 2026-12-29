@@ -9,7 +9,7 @@
 // receiver's jitter buffer held so network + buffer = the sender's delay, the same on every computer.
 //
 // window.SoundOuts.create(onInfo) → {play(stream, receiver, pc), stop(), route({outs, sync, volume}),
-//   volume(v), info()}; onInfo({outs, lat}) when the list or the delay changes. A route's speaker may
+//   volume(v), watch(), info()}; watch(): list the speakers now, while only sending (#764); onInfo({outs, lat}) when the list or the delay changes. A route's speaker may
 //   have its own delay (ms, 0–1000), so speakers of different speeds (Bluetooth, HDMI) play together.
 'use strict';
 
@@ -23,6 +23,7 @@
     let outs = null; // the route [{id, vol}] or null
     let master = 1; // the Volume, when there is no route
     let sync = 0;
+    let buffer = 0; // Audio › Sound buffer (ms): held back against a Wi-Fi that stutters
     let list = []; // [{id, name, def}]
     let defId = '';
     let lat = 0;
@@ -83,10 +84,10 @@
       }
     }
 
-    // Keep speakers in sync: network + buffer = sync. Off: the buffer as small as it can be.
+    // Keep speakers in sync: network + buffer = sync. Off: the Sound buffer, else as small as it can be.
     function hold() {
       if (!receiver) return;
-      const ms = sync ? Math.max(0, Math.min(4000, sync - oneWay)) : 0;
+      const ms = sync ? Math.max(0, Math.min(4000, sync - oneWay)) : buffer;
       if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = ms;
       else receiver.playoutDelayHint = ms / 1000;
     }
@@ -119,6 +120,7 @@
     });
 
     return {
+      async watch() { await relist(); onInfo(info()); },
       async play(s, rcv, p) {
         this.stop(true);
         stream = s;
@@ -150,6 +152,7 @@
         outs = Array.isArray(m.outs) ? m.outs : null;
         if (typeof m.volume === 'number') master = m.volume;
         sync = Number(m.sync) || 0;
+        buffer = Math.max(0, Math.min(1000, Number(m.buffer) || 0));
         hold();
         apply();
       },

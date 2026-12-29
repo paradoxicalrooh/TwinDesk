@@ -7,7 +7,9 @@
 // Not with a Mac: it sends its own apps (apps.js).
 const path = require('path');
 const { app, BrowserWindow, ipcMain, nativeImage, screen: displays } = require('electron');
+const Img = require('../shared/imgsize.js');
 const P = require('../shared/protocol.js');
+require('../shared/viewer-close.js'); // Close in the middle of its window while there is no picture
 const I18n = require('../shared/i18n.js');
 
 const T = P.T;
@@ -138,6 +140,13 @@ class PeerApps {
 
   launch(id) {
     if (!this.appsHere || !this.takes || typeof id !== 'string') return;
+    const open = [...this.wins.values()].find((w) => w.info.id === id && !w.info.popup && !w.win.isDestroyed());
+    if (open) {
+      if (open.win.isMinimized()) open.win.restore();
+      open.win.show();
+      open.win.focus();
+      return;
+    }
     const a = this.list.find((x) => x.id === id);
     this.message = '';
     this.popup('away', { key: 'Opening {app} on {name}…', vars: { app: a ? a.name : { key: 'the app' }, name: this.peerName() } });
@@ -178,6 +187,17 @@ class PeerApps {
 
   // A window grabbed with the move key crossed back (kvm.js, the helper's `moving`): if it's the
   // copy of a window moved here, that window goes home (shared/movewin.js); the pointer goes there too.
+  returnFocused() {
+    if (!this.active) return false;
+    for (const { info, win } of this.wins.values()) {
+      if (info.moved && !win.isDestroyed() && win.isFocused()) {
+        this.link.send({ t: T.PAPP_RETURN, wid: info.wid });
+        return true;
+      }
+    }
+    return false;
+  }
+
   returnWindow(xid) {
     if (!this.active || !xid) return false;
     for (const w of this.wins.values()) {
@@ -280,10 +300,11 @@ class PeerApps {
       this._toWin(w, { t: 'blur' });
     });
     // Resized here: resize the window over there to match (its capture follows). Electron has no
-    // 'resized' on Linux: 'resize', once it has been still for a moment; a size the window already
-    // has over there (our own setContentSize below) isn't sent back.
+    // 'resized' on Linux: throttle 'resize' during drag; a size the window already has over there
+    // (our own setContentSize below) isn't sent back.
     win.on('resize', () => {
       clearTimeout(w.sizeTimer);
+      const wait = Math.max(0, 100 - (Date.now() - w.sizedAt));
       w.sizeTimer = setTimeout(() => {
         if (win.isDestroyed()) return;
         const [cw, ch] = win.getContentSize();
@@ -291,7 +312,7 @@ class PeerApps {
         if (Math.abs(pw - w.info.w) <= 2 && Math.abs(ph - w.info.h) <= 2) return;
         w.sizedAt = Date.now();
         if (this.active) this.link.send({ t: T.PAPP_SIZE, wid: w.info.wid, w: pw, h: ph });
-      }, 300);
+      }, wait);
     });
     // The close button closes the window over there; this one goes when its list drops it.
     win.on('close', (e) => {
@@ -312,7 +333,7 @@ class PeerApps {
   // The app's icon on its window (the window list / dock shows it).
   _dress(w) {
     const a = this._app(w.info.id);
-    const img = a && a.icon ? nativeImage.createFromDataURL(a.icon) : null;
+    const img = a && a.icon ? Img.fromDataURL(nativeImage, a.icon, Img.PIXELS.ICON) : null;
     if (img && !img.isEmpty()) w.win.setIcon(img);
   }
 
@@ -356,7 +377,7 @@ class PeerApps {
     const w = this.wins.get(Number(m.wid));
     if (!w || w.win.isDestroyed()) return; // not listed yet: the sender lists before it offers
     w.session = m.session;
-    this._toWin(w, { t: 'offer', session: m.session, sdp: m.sdp, pacing: this.settings.monitor.pacing || 'fast' });
+    this._toWin(w, { t: 'offer', session: m.session, sdp: m.sdp, ice: m.ice, pacing: this.settings.monitor.pacing || 'fast' });
   }
 
   _toWin(w, m) {

@@ -29,6 +29,7 @@ const { Session, ACTION } = require('../scrcpy');
 const { KeyState, ANDROID } = require('../android-keys');
 const { PhoneInput } = require('../../shared/phoneinput.js');
 const Modes = require('../../shared/phonemodes.js');
+const { AdbRest } = require('../../shared/adbrest.js');
 const { NativeScreen } = require('../../shared/nativescreen.js');
 
 const T = P.T;
@@ -116,6 +117,7 @@ class PhoneBridge extends EventEmitter {
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');
     });
     phone.on('info', () => this._kick());
+    require('../../shared/listenerfix.js').watch(this, phone, `${APP_ID}/${APP_ID}.NotifListener`); // allowed on the phone but not listening since its restart (#759)
     this.setup = false; // set up on purpose this session (Connection's Set Up, a pairing code)
     server.on('client', (ctx) => {
       if (isPhone(ctx)) {
@@ -156,6 +158,7 @@ class PhoneBridge extends EventEmitter {
     server.on('client', () => { soundReset(); this._sound(); });
     server.on('closed', () => { if (!isPhone(server.current)) soundReset(); this._sound(); });
     server.on('transport', () => this._sound());
+    this.rest = new AdbRest(this); // ADB only while something uses it, unless it's kept (shared/adbrest.js)
     setInterval(() => this._poll(), POLL_MS);
   }
 
@@ -216,6 +219,7 @@ class PhoneBridge extends EventEmitter {
   }
 
   _stopAll(message) {
+    this.rest.stop();
     if (this.kvm) this._kvmEnd(false); // before the control session goes: its button up and hover exit
     if (this.control) this.control.stop();
     this.control = null;
@@ -227,6 +231,7 @@ class PhoneBridge extends EventEmitter {
   // ---- setup ----
 
   _kick() {
+    this.rest.kick();
     clearTimeout(this.kickTimer);
     this.kickTimer = setTimeout(() => this._poll(), 50);
   }
@@ -267,6 +272,7 @@ class PhoneBridge extends EventEmitter {
   async _poll() {
     this._sound();
     if (this.polling || !isPhone(this.server.current)) return;
+    if (this.state === 'ready' && (this.rest.resting || (this.control && !this.control.closed)) && await this.rest.poll()) return; // ADB rests
     if (this.state === 'ready' && this.control && !this.control.closed) {
       const usb = this.wired && this.wired.serialOf(this.server.current.deviceId);
       if (usb && usb !== this.serial) {
@@ -276,10 +282,11 @@ class PhoneBridge extends EventEmitter {
         this.control = null;
       } else {
         // Watch for the switch going on (no restart needed).
-        if (this.inputBlocked && this.serial) await this._checkInput(this.serial).catch(() => {});
+        if (this.inputBlocked && this.serial && (this.blockedTurn = (this.blockedTurn || 0) + 1) % 5 === 0) await this._checkInput(this.serial).catch(() => {});
         return;
       }
     }
+    if (this.rest.slow() && !(this.wired && this.wired.serialOf(this.server.current.deviceId))) return;
     this.polling = true;
     try {
       await this._step();
@@ -413,12 +420,16 @@ class PhoneBridge extends EventEmitter {
 
   async _findDevice(address) {
     const list = await this.adb.devices();
+    const own = String((this.phone.adb && this.phone.adb.address) || '').replace(/^::ffff:/, '');
     // On the USB cable (wired.js knows which device it is): that one, Wi-Fi or not.
     const usb = this.wired && this.server.current && this.wired.serialOf(this.server.current.deviceId);
     if (usb && list.some((x) => x.serial === usb && x.state === 'device')) return usb;
     const d = (address && list.find((x) => x.state === 'device' && x.serial.startsWith(`${address}:`)))
       // The address as a whole (an IPv6 one in brackets…): 192.168.8.17 isn't 192.168.8.175, another phone (#239).
       || (address && list.find((x) => x.state === 'device' && new RegExp(`(^|[^0-9a-f.])${address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9a-f.])`, 'i').test(x.serial)))
+      // Reached through another address (a phone bridge, a relay, another computer's tethering): its
+      // wireless debugging is still at its own Wi-Fi address, the one it reports (adb.state).
+      || (own && own !== address && list.find((x) => x.state === 'device' && x.serial.startsWith(`${own}:`)))
       || (process.env.TWINDESK_ADB_SERIAL && list.find((x) => x.serial === process.env.TWINDESK_ADB_SERIAL && x.state === 'device'));
     if (d) return d.serial;
     // Plugged in with a USB cable: the same phone if its Wi-Fi address is the one on the link.
@@ -503,11 +514,16 @@ class PhoneBridge extends EventEmitter {
   }
 
   async _startControl() {
+    const serial = this.serial;
     if (this.control && !this.control.closed) return this._set('ready');
+    if (!serial) {
+      if (this.phone) setTimeout(() => this._kick(), 2000);
+      return;
+    }
     this._set('connecting', 'Connecting to the phone’s screen…');
     // powerOn false: scrcpy presses the power key as it starts, and this session restarts whenever
     // the phone's adb drops (adb tcpip too), so a phone lying locked kept lighting up its lock screen.
-    const s = new Session(this.adb, this.serial, { video: false, audio: false, control: true, clipboardAutosync: true, powerOn: false });
+    const s = new Session(this.adb, serial, { video: false, audio: false, control: true, clipboardAutosync: true, powerOn: false });
     s.on('clipboard', (text) => this._phoneCopied(text));
     s.on('closed', (why) => {
       if (this.control !== s) return;
@@ -520,6 +536,13 @@ class PhoneBridge extends EventEmitter {
       setTimeout(() => this._kick(), 2000);
     });
     await s.start();
+    // The phone went away while the session was opening: it is not this phone's session
+    // anymore, so stop it and let the poll redo the lookup.
+    if (this.serial !== serial) {
+      s.stop();
+      if (this.phone) setTimeout(() => this._kick(), 2000);
+      return;
+    }
     this.control = s;
     if (!this.clipWatch) this.clipWatch = require('../../shared/clippoll.js').clipWatch(this); // copies a missing listener doesn't report (#257)
     // A session that ended without its hover exit (the Wi-Fi gone, the app quit) left Android a mouse
@@ -528,6 +551,7 @@ class PhoneBridge extends EventEmitter {
     const d = this._display();
     if (d) s.mouse(ACTION.HOVER_EXIT, 0, 0, d.w, d.h, 0, 0);
     this._set('ready');
+    this.rest.woke();
     if (this.kvm) this._hover(); // taken while the connection was down: the pointer goes where it should be
   }
 
@@ -760,10 +784,10 @@ class PhoneBridge extends EventEmitter {
     if (this.inputBlocked) this.emit('popup', 'home', { key: INPUT_BLOCKED });
     // Answer after Kvm's _take returns: it starts its "no answer" timer right after sending kvm.take.
     setImmediate(() => this.server.inject({ t: T.KVM_ACCEPT, route: m.route }));
-    // The screen on for the pointer (WAKEUP does nothing when it's on already). Through scrcpy only:
-    // the phone's own input (Accessibility) can't press it.
-    if (this.control && this.ctl === this.control) this.control.tap(ANDROID.WAKEUP);
+    // The screen on for the pointer, and the PIN pad when it's locked (shared/phonewake.js).
+    (this.phoneWake || (this.phoneWake = new (require('../../shared/phonewake.js').PhoneWake)(this))).take();
     this._hover();
+    this.rest.took();
     this.emit('change');
   }
 
@@ -870,7 +894,8 @@ class PhoneBridge extends EventEmitter {
     const code = swap ? P.mapKeyFromOtherPlatform(m.code) : m.code;
     const down = m.t === T.K_KEY_DOWN;
     // Enter in a chat app sends (shared/phonechat.js), as on Windows and the Mac. Its release goes with it.
-    if (chat.isEnter(code)) {
+    const pad = !!this.phoneWake && this.phoneWake.key(code, down); // its PIN pad is up: Enter only confirms
+    if (!pad && chat.isEnter(code)) {
       if (!down && this.enterEaten) {
         this.enterEaten = false;
         return;

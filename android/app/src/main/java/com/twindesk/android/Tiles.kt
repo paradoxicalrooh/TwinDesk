@@ -11,6 +11,7 @@ package com.twindesk.android
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -141,7 +143,7 @@ fun TilesCard(core: Core) {
     val host = core.host ?: return
     val ctx = LocalContext.current
     val name = host.name
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.files.send(core.files.describe(uris), "send") }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> if (uris.isNotEmpty()) core.files.send(core.files.describe(uris), "send") }
     val c = core.dev.computer
     val can = c?.optJSONObject("can")
     val toast = { text: String -> Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show() }
@@ -157,7 +159,8 @@ fun TilesCard(core: Core) {
         Def("gamepad", tr("Gamepad"), Ico.gamepad, g(0xFFBF5AF2, 0xFF8944AB), state = { tr("Keys or a controller") }) { remote("gamepad") },
         Def("air", tr("Air mouse"), Ico.air, g(0xFF5AC8FA, 0xFF30B0C7), state = { tr("Point to move") }) { remote("air") },
         Def("present", tr("Presentation"), Ico.present, g(0xFFFF9F0A, 0xFFFF6B00), state = { tr("Next, previous, pointer") }) { remote("present") },
-        Def("files", tr("Send files"), Ico.send, g(0xFF64D2FF, 0xFF0A84FF), state = { tr("To Downloads") }) { pick.launch("*/*") },
+        Def("files", tr("Send files"), Ico.send, g(0xFF64D2FF, 0xFF0A84FF), state = { tr("To Downloads") }) { page("Flick") },
+        Def("photos", tr("Send photos"), Ico.photo, g(0xFFFFD60A, 0xFFFF9500), state = { tr("To {name}", "name" to name) }) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         Def("clipboard", tr("Send clipboard"), Ico.clipboard, g(0xFF64D2FF, 0xFF30B0C7), state = { tr("What’s copied here") }) {
             toast(if (core.clip.sendCurrent(true)) tr("Clipboard sent to {name}", "name" to name) else tr("Nothing to send on the clipboard"))
         },
@@ -165,7 +168,10 @@ fun TilesCard(core: Core) {
             on = { now?.playing == true }, state = { now?.let { listOf(it.title, it.artist).filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: tr("Nothing playing") },
         ) { core.pcMedia.control("toggle") },
         Def("next", tr("Next track"), Ico.next, g(0xFFFF6482, 0xFFBF5AF2), state = { now?.title ?: "" }) { core.pcMedia.control("next") },
-        Def("lock", tr("Lock"), Ico.lock, g(0xFF8E8E93, 0xFF48484A), has = { can?.optBoolean("lock") == true }, state = { name }) { core.dev.ask("lock") },
+        Def("lock", if (core.unlock.canUnlockHost()) tr("Unlock") else tr("Lock"), Ico.lock, g(0xFF8E8E93, 0xFF48484A),
+            has = { core.unlock.canUnlockHost() || can?.optBoolean("lock") == true },
+            on = { core.unlock.canUnlockHost() },
+            state = { name }) { if (core.unlock.canUnlockHost()) core.unlock.want() else core.dev.ask("lock") },
         Def("sleep", tr("Sleep"), Ico.sleep, g(0xFF7D7AFF, 0xFF5856D6), has = { can?.optBoolean("sleep") == true }, state = { name }) { core.dev.ask("sleep") },
         Def("ring", if (c?.optBoolean("ringing") == true) tr("Stop ringing") else tr("Ring"), Ico.bell, g(0xFFFF6961, 0xFFFF3B30), has = { can?.optBoolean("ring") == true },
             on = { c?.optBoolean("ringing") == true }, state = { tr("Find {name}", "name" to name) }) { core.dev.ask(if (c?.optBoolean("ringing") == true) "ringStop" else "ring") },
@@ -213,23 +219,26 @@ fun TilesCard(core: Core) {
     // What shows: the shortcuts this computer has (editing shows the rest greyed, to keep their place).
     val shown = layout.items.filter { byId[it.id]?.let { d -> editing || d.has() } == true }
 
-    MacCard(tr("Shortcuts"), action = {
+    MacCard(tr("Shortcuts"), plain = true, action = {
         TextButton(onClick = { editing = !editing; sel = null }) {
             Text(if (editing) tr("Done") else tr("Edit"), color = pal.accent, fontSize = 14.sp, fontWeight = if (editing) FontWeight.SemiBold else null)
         }
     }) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             val gap = 10.dp
             val cell = ((maxWidth - gap * 3) / 4).coerceAtMost(120.dp) // four across on a phone
+            // On a phone a small tile's icon and two-line name need more height than a square cell has: 61 dp
+            // and 15 sp a line. Converted per line, as Android scales larger sp values less.
+            val rowHeight = maxOf(cell, 61.dp + with(LocalDensity.current) { 15.sp.toDp() } * 2)
             val placed = Tiles.pack(shown, layout.rows)
             val cols = (placed.maxOfOrNull { it.col + it.w } ?: 0)
             if (placed.isEmpty()) Text(if (editing) tr("Add shortcuts below.") else tr("No shortcuts. Tap Edit to add some."), color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
             else Box(Modifier.horizontalScroll(rememberScrollState())) {
-                Box(Modifier.width(cell * cols + gap * (cols - 1)).height(cell * layout.rows + gap * (layout.rows - 1))) {
+                Box(Modifier.width(cell * cols + gap * (cols - 1)).height(rowHeight * layout.rows + gap * (layout.rows - 1))) {
                     for (p in placed) {
                         val d = byId[p.item.id] ?: continue
                         TileView(
-                            d, p, cell, gap, editing = editing, selected = sel == d.id, missing = !d.has(),
+                            d, p, cell, rowHeight, gap, editing = editing, selected = sel == d.id, missing = !d.has(),
                             onTap = { if (editing) sel = if (sel == d.id) null else d.id else d.run() },
                             onRemove = { set(layout.copy(items = layout.items.filter { it.id != d.id })); if (sel == d.id) sel = null },
                         )
@@ -238,8 +247,7 @@ fun TilesCard(core: Core) {
             }
         }
         if (editing) {
-            Line()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(pal.card).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // How many rows: one up to MAX_ROWS.
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("Rows"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -261,11 +269,11 @@ fun TilesCard(core: Core) {
                         Text(tr("Size"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         // Large needs two rows (a square two by two): with one row, small or wide.
                         val sizes = listOf("s" to tr("Small"), "w" to tr("Wide")) + if (layout.rows >= 2) listOf("b" to tr("Large")) else emptyList()
-                        Segments(sizes, if (cur.size == "b" && layout.rows == 1) "w" else cur.size) { s ->
+                        Choice(sizes, if (cur.size == "b" && layout.rows == 1) "w" else cur.size) { s ->
                             set(layout.copy(items = layout.items.map { x -> if (x.id == cur.id) x.copy(size = s) else x }))
                         }
                     }
-                } else Text(tr("Tap a shortcut to move or resize it, or − to remove it."), color = pal.muted, fontSize = 13.sp)
+                } else Text(tr("Tap to move or resize, − to remove."), color = pal.muted, fontSize = 13.sp)
                 // The rest, to add.
                 val rest = (defs + deckPageDefs).filter { d -> d.has() && layout.items.none { x -> x.id == d.id } }
                 if (rest.isNotEmpty()) {
@@ -294,19 +302,20 @@ fun TilesCard(core: Core) {
 // One tile: small (the icon over its name), wide (the icon beside its name and line) or large (the
 // icon big at the top, the name and its line at the bottom). On: the accent behind it, in white.
 @Composable
-private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, onTap: () -> Unit, onRemove: () -> Unit) {
+private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, rowHeight: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, onTap: () -> Unit, onRemove: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     val on = d.on()
-    val bg = if (on) pal.accent else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    val fg = if (on) Color.White else pal.text
-    val sub = if (on) Color.White.copy(alpha = 0.8f) else pal.muted
+    val bg = if (on) pal.accent else pal.card
+    val shape = RoundedCornerShape(if (on) 20.dp else 26.dp)
+    val fg = if (on) pal.onAccent else pal.text
+    val sub = if (on) pal.onAccent.copy(alpha = 0.8f) else pal.muted
     val w = cell * p.w + gap * (p.w - 1)
-    val h = cell * p.h + gap * (p.h - 1)
+    val h = rowHeight * p.h + gap * (p.h - 1)
     val state = d.state()
-    Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h)) {
+    Box(Modifier.offset(x = (cell + gap) * p.col, y = (rowHeight + gap) * p.row).size(w, h)) {
         Box(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg)
-                .then(if (selected) Modifier.border(2.dp, pal.accent, RoundedCornerShape(22.dp)) else Modifier)
+            Modifier.fillMaxSize().clip(shape).background(bg)
+                .then(if (selected) Modifier.border(2.dp, pal.accent, shape) else Modifier)
                 .clickable(onClick = onTap).padding(if (p.w == 1) 8.dp else 14.dp),
         ) {
             val alpha = if (missing) 0.4f else 1f
@@ -342,28 +351,11 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     }
 }
 
-// The icon on its gradient, a rounded square (white on the accent while on).
+// Its icon; on: the line one, on the accent.
 @Composable
-private fun Badge(d: Def, on: Boolean, size: Int, alpha: Float) {
-    Box(
-        Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.3f).dp))
-            .background(if (on) Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.18f))) else Brush.verticalGradient(d.colors.map { it.copy(alpha = it.alpha * alpha) })),
-        contentAlignment = Alignment.Center,
-    ) { Icon(d.icon, null, tint = Color.White, modifier = Modifier.size((size * 0.56f).dp)) }
-}
-
-@Composable
-private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
-    val dark = pal.text.luminance() > 0.5f
-    Row(Modifier.clip(RoundedCornerShape(50)).background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)).padding(3.dp)) {
-        for ((k, label) in options) {
-            val on = k == value
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent).clickable { onPick(k) }.padding(horizontal = 14.dp, vertical = 7.dp),
-            ) { Text(label, color = if (on) Color.White else pal.text, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else null) }
-        }
-    }
-}
+private fun Badge(d: Def, on: Boolean, size: Int, alpha: Float) =
+    if (on) Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) { Icon(d.icon, null, tint = pal.onAccent, modifier = Modifier.size((size * 0.66f).dp)) }
+    else Tile(d.icon, d.colors, size, alpha)
 
 @Composable
 private fun RoundButton(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {

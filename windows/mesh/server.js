@@ -28,11 +28,12 @@ const P = require('../../shared/protocol.js');
 const Quiet = require('../../shared/quiet.js'); // idle sessions stop pinging every second (#143)
 const { LanePool } = require('../../shared/inputlane.js');
 
-const ICE_OFFERS = new Set([P.T.RTC_OFFER, P.T.AUDIO_OFFER]);
+const ICE_OFFERS = new Set([P.T.RTC_OFFER, P.T.RTC2_OFFER, P.T.AUDIO_OFFER]);
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1';
 
 // Dev only: listen elsewhere (a second copy on the same PC).
-const LISTEN_PORT = Number(process.env.MACSHARE_DEV_PORT) || P.PORT;
+const Ports = require('../../shared/ports.js'); // where it listens: General › Advanced, read at the start
+const OnePort = require('../../shared/oneport.js'); // everything through that port, when it's turned on
 
 // How often liveness is checked. A ping goes out only when nothing was sent for the interval.
 const TICK_MS = 250;
@@ -55,6 +56,7 @@ class Server extends EventEmitter {
     this.https = https.createServer(this.tls);
     this.https.requestTimeout = 0; // not Node's 5-min cap on a whole request: fast files' PUTs (a phone's, a guest's) outlast it
     this.wss = new WebSocketServer({ server: this.https, maxPayload: P.MAX_PAYLOAD });
+    OnePort.attach(this);
     // A phone's own screen (an iPhone's Share Screen, Android's Mirroring › Native): its upload here.
     this.https.on('request', (req, res) => {
       if (require('../../shared/phone-relay.js').ScreenHost.active?.request(req, res)) return; // a phone of ours (an iPhone on our cable, an Android phone connected here), watched from there
@@ -66,7 +68,7 @@ class Server extends EventEmitter {
     });
     this.wss.on('connection', (ws, req) => this._onConnection(ws, req));
     this.wss.on('error', () => {}); // ws repeats the server's errors here; listenError below reports them
-    this.port = port !== undefined ? port : LISTEN_PORT;
+    this.port = port !== undefined ? port : Ports.tcp();
     // The port taken (another copy, or a program in WSL with mirrored networking, #124): tried again
     // every 10 s, so TwinDesk starts listening once it's free, without a restart.
     this.https.on('error', (err) => {
@@ -153,6 +155,7 @@ class Server extends EventEmitter {
     // Once open, ws destroys the socket on a TCP error without passing it on (the close says only
     // 1006): its code (ECONNRESET, ETIMEDOUT, EPIPE…) is kept for the close's line (#327).
     if (ws._socket) ws._socket.on('error', (err) => { ws.sockErr = err.code || err.message; });
+    if (ws._socket) ws._socket.on('data', () => { ws.lastBytes = this._now(); }); // pieces of a big message: heard (#904)
   }
 
   _onSocketClose(ws, code, reason) {
@@ -227,6 +230,7 @@ class Server extends EventEmitter {
 
     if (msg.t === P.T.PING) return this.send(ctx, { t: P.T.PONG, ts: msg.ts });
     if (msg.t === P.T.BYE) { // Disconnect there: nothing to wait for
+      if (!ctx.released) this.emit('parted', ctx);
       ctx.released = true;
       if (ctx.alt) { // the whole session goes, its fallback path too
         const alt = ctx.alt;
@@ -261,8 +265,8 @@ class Server extends EventEmitter {
           if (!ws) continue;
           const primary = ws === ctx.ws; // the session's own socket: its times are the client's (ctx)
           const ble = ws.transport === 'ble';
-          // through Bluetooth a big message takes seconds: bytes still arriving count as a sign of life
-          let rx = Math.max(primary ? ctx.lastRx || 0 : ws.lastRx || 0, (ws.blePort && this.blePorts.get(ws.blePort)) || 0);
+          // a big message takes seconds (Bluetooth, a slow Wi-Fi): bytes still arriving count as a sign of life
+          let rx = Math.max(primary ? ctx.lastRx || 0 : ws.lastRx || 0, ws.lastBytes || 0, (ws.blePort && this.blePorts.get(ws.blePort)) || 0);
           // Quiet links (shared/quiet.js): both ends idle, a ping every few minutes. Not through Bluetooth;
           // never the input partner's link (setBusy true).
           if (!ble && ws.readyState === ws.OPEN) {
@@ -274,7 +278,7 @@ class Server extends EventEmitter {
             }
             rx = q.rx;
           }
-          const timeout = busy ? (ble ? P.BLE_TIMEOUT_MS : P.TIMEOUT_MS) : (ble ? P.BLE_TIMEOUT_MS : P.IDLE_TIMEOUT_MS);
+          const timeout = busy ? (ble ? P.BLE_TIMEOUT_MS : Quiet.silence(P.TIMEOUT_MS, P.isPhoneOs(ctx.os))) : (ble ? P.BLE_TIMEOUT_MS : Quiet.silence(P.IDLE_TIMEOUT_MS, P.isPhoneOs(ctx.os)));
           const every = busy ? P.PING_MS : P.IDLE_PING_MS;
           const tx = primary ? ctx.lastTx || 0 : ws.lastTx || 0;
           if (now - rx > timeout) {
@@ -301,8 +305,10 @@ class Server extends EventEmitter {
 
   send(ctx, msg) {
     if (!ctx || ctx.ws.readyState !== ctx.ws.OPEN) return;
-    // A phone on the USB cable: its WebRTC goes through the relay too (wired.js).
-    if (ctx.ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice: ctx.ice };
+    // A phone on the USB cable (or over Tailscale): its WebRTC goes through the relay too (wired.js / tailturn.js).
+    const ice = ctx.ice || ctx.tailIce;
+    if (ice && ICE_OFFERS.has(msg.t)) msg = { ...msg, ice };
+    msg = OnePort.offer(this, ctx, msg);
     // Cursor › Mouse and keyboard over Bluetooth: the pointer and keys on that socket (shared/bleinput.js; null: off).
     const ws = this.bleInput ? this.bleInput.route(ctx.ws, ctx.alt, msg) : ctx.ws;
     Quiet.sent(ws, msg);
@@ -341,6 +347,12 @@ class Server extends EventEmitter {
       const go = () => { if (!ctx.authed && this.sockets.has(ctx) && ctx.ws.readyState === ctx.ws.OPEN) this.authenticate(ctx, who, welcome); };
       return void wait.then(go, go);
     }
+    const tailWait = !ctx.tailWaited && this.tailTurnWait ? this.tailTurnWait({ ...ctx, os }) : null;
+    if (tailWait) {
+      ctx.tailWaited = true;
+      const go = () => { if (!ctx.authed && this.sockets.has(ctx) && ctx.ws.readyState === ctx.ws.OPEN) this.authenticate(ctx, who, welcome); };
+      return void tailWait.then(go, go);
+    }
     const old = this.clients.get(deviceId);
     if (old && old !== ctx) {
       this.clients.delete(deviceId);
@@ -352,13 +364,14 @@ class Server extends EventEmitter {
     ctx.os = os;
     ctx.authSeq = ++this.authSeq;
     ctx.ice = this.iceFor ? this.iceFor(ctx) : null; // a phone through adb reverse: the relay's RTCConfiguration
+    ctx.tailIce = !ctx.ice && this.tailIceFor ? this.tailIceFor(ctx) : null; // a phone over Tailscale: its own relay (usb stays false)
     ctx.resumeKey = P.randomHex(16);
     this.clients.set(deviceId, ctx);
     // The input lane (shared/inputlane.js): a lane of its own, when its hello asked, over the network only.
     const il = ctx.ilWanted && ctx.transport !== 'ble' ? this.ilPool.offer(ctx, ctx.ilWanted, ctx.address) : null;
     ctx.fx = ctx.fxWanted ? P.randomHex(16) : ''; // fast files: this session's token (session.js routes its requests)
     ctx.fx2 = ctx.fx && ctx.fx2Wanted && this.fx2Port ? this.fx2Port() || 0 : 0; // its files engine's port
-    this.send(ctx, { ...welcome, resume: ctx.resumeKey, ...(il ? { il } : {}), ...(ctx.fx ? { fx: ctx.fx } : {}), ...(ctx.fx2 ? { fx2: { port: ctx.fx2 } } : {}) });
+    this.send(ctx, { ...welcome, resume: ctx.resumeKey, ...OnePort.welcome(this), ...(il ? { il } : {}), ...(ctx.fx ? { fx: ctx.fx } : {}), ...(ctx.fx2 ? { fx2: { port: ctx.fx2 } } : {}) });
     this.emit('client', ctx);
   }
 
@@ -382,6 +395,7 @@ class Server extends EventEmitter {
   release(ctx = this.current) {
     if (ctx) {
       ctx.released = true;
+      this.emit('parted', ctx);
       this.fail(ctx, P.E.RELEASED, 'The PC disconnected');
       setTimeout(() => ctx.ws.terminate(), 1000); // an older app never answers the close
     }

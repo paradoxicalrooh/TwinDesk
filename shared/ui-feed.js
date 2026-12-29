@@ -4,7 +4,7 @@
 //   each with Edit in Multi-device: a picker as the Share-folder one, All devices by default (one pool,
 //   devices added later too), or the devices ticked; More settings and the gear open the rest:
 //   Devices (the two pickers and the grid of the whole mesh) and Settings (the page's own cards).
-//   Below, what came and went, as Drop's bubbles: grouped by device in Multi-device.
+//   Below, what came and went, as rows of one width, the newest first.
 //
 //   const f = UI.feedPage(body, { kind: 'clip' | 'notifs', feature, flat(s) → {out, in}, setFlat(dir, on),
 //     shareLabel, receiveLabel, grid: {el, render(s)} | null, settings: [cards], devices?: [cards] })
@@ -21,6 +21,8 @@
     gear: 'M16.02 8.14 L18.04 8.37 L18.04 11.63 L16.02 11.86 L15.57 12.94 L16.83 14.53 L14.53 16.83 L12.94 15.57 L11.86 16.02 L11.63 18.04 L8.37 18.04 L8.14 16.02 L7.06 15.57 L5.47 16.83 L3.17 14.53 L4.43 12.94 L3.98 11.86 L1.96 11.63 L1.96 8.37 L3.98 8.14 L4.43 7.06 L3.17 5.47 L5.47 3.17 L7.06 4.43 L8.14 3.98 L8.37 1.96 L11.63 1.96 L11.86 3.98 L12.94 4.43 L14.53 3.17 L16.83 5.47 L15.57 7.06Z M12.5 10a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z',
     copy: 'M7 7h9.5v9.5H7z M13 7V3.5H3.5V13H7',
     open: 'M11 3.5h5.5V9 M16.5 3.5 9 11 M14 12v4.5H3.5V6H8',
+    clear: 'M7 5.5h10 M5 10h10 M3 14.5h10', // Android's Clear all: three lines, each further in
+    pin: 'M7.5 3h5 M8.5 3v5L5.5 11h9l-3-3V3 M10 11v6',
   };
   const svg = (name) => {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -57,7 +59,8 @@
   }
 
   // The picker: All devices (includes those added later) or the ones ticked. Centred, Cancel and Save.
-  function pick({ title, devs, sel, onSave }) {
+  // extra: {label, run()}: a button at the foot's start (Send's Share by QR code), which closes it.
+  function pick({ title, devs, sel, onSave, extra = null }) {
     const box = (on, change, label) => {
       const c = el('input', { type: 'checkbox', attrs: { 'aria-label': label } });
       c.checked = on;
@@ -87,7 +90,7 @@
     draw();
     const sheet = el('div', { class: 'sf-sheet', attrs: { role: 'dialog', 'aria-modal': 'true' } }, [
       el('div', { class: 'sf-editor', attrs: { 'data-literal': '' } }, [el('h2', { text: title }), allRow, list,
-        el('div', { class: 'sf-foot' }, [el('span', { class: 'sf-grow' }), UI.button(t('Cancel'), () => close()), save])]),
+        el('div', { class: 'sf-foot' }, [extra ? UI.button(extra.label, () => { close(); extra.run(); }) : null, el('span', { class: 'sf-grow' }), UI.button(t('Cancel'), () => close()), save])]),
     ]);
     const dlg = el('dialog', { class: 'sf-dialog' }, [sheet]);
     const close = () => { try { dlg.close(); } catch (_) { /* gone */ } dlg.remove(); };
@@ -100,8 +103,8 @@
   // Finder › Send with TwinDesk (Multi-device, mac/finder.js): which devices get what was picked there.
   setTimeout(() => {
     if (!UI.api || !UI.api.onSendPick) return;
-    UI.api.onSendPick((paths) => {
-      const s = UI.state;
+    UI.api.onSendPick(async (paths) => {
+      const s = UI.state || await UI.api.getState(); // the window may just have been made
       if (!s || !Array.isArray(paths) || !paths.length) return;
       const devs = devicesOf(s, 'files', null);
       const sel = (s.peers || []).filter((p) => p.selected).map((p) => p.id);
@@ -109,10 +112,15 @@
       pick({
         title: t('Send “{name}” to', { name }), devs, sel: sel.length ? sel : 'all',
         onSave: (picked) => UI.api.sendFiles(paths, picked === 'all' ? devs.filter((d) => d.connected).map((d) => d.id) : picked),
+        // Or for a device without TwinDesk: Share by QR code's window, sharing them (shared/qrshare-host.js).
+        extra: UI.api.qrShare ? { label: t('Share by QR code'), run: () => UI.api.qrShare({ op: 'window', files: paths }) } : null,
       });
     });
   }, 0);
   UI.meshDevices = devicesOf;
+  // What a receiving picker shows: 'all' only while it's really on for every device, those added later too
+  // (on: the flat switch); else the ids of the devices it's on for ([]: off).
+  UI.takesFrom = (devs, on, kept) => (on && kept === 'all' && devs.every((d) => d.in) ? 'all' : devs.filter((d) => d.in).map((d) => d.id));
 
   // Share and Receive, each a switch with Edit (Multi-device: which devices), as one line of two.
   //   const p = UI.dirPickers({ feature, flat(s), setFlat(dir, on), shareLabel, receiveLabel, shareWith?, receiveFrom? })
@@ -127,6 +135,7 @@
     // Apply a direction: on/off with the choice kept (All devices: every device, the flat switch too).
     function apply(dir, on, sel = chosen(dir)) {
       if (!last) return;
+      if (o.ancs && UI.ancsNotifs && UI.ancsNotifs(last)) { if (dir === 'in') o.ancs.set(on); return; }
       if (!mesh(last)) return o.setFlat(dir, on);
       if (sel === 'all' || !on) o.setFlat(dir, on); // the flat switch: the selected device and those added later
       for (const d of devicesOf(last, o.feature, o.flat(last))) {
@@ -152,19 +161,36 @@
     };
 
     // ---- the top: two switches in a line, Edit beside each, More settings ----
-    const shareSw = UI.switch((v) => apply('out', v), { label: o.shareLabel });
+    const shareSw = UI.switch((v) => {
+      apply('out', v);
+      if (v && o.feature === 'notifs' && !recvSw.el.checked) apply('in', true); // notifications turned on: the other devices' show here too, until that switch is turned off
+    }, { label: o.shareLabel });
     const recvSw = UI.switch((v) => apply('in', v), { label: o.receiveLabel });
     const shareEdit = UI.button(t('Edit'), () => edit('out'), 'small');
     const recvEdit = UI.button(t('Edit'), () => edit('in'), 'small');
     const shareSub = el('small', { class: 'feed-sub' });
     const recvSub = el('small', { class: 'feed-sub' });
     const item = (sw, label, sub, btn) => el('div', { class: 'feed-ctl' }, [sw.el || sw, el('span', { class: 'feed-ctl-text' }, [el('b', { text: label }), sub]), btn]);
+    const items = [item(shareSw, o.shareLabel, shareSub, shareEdit), item(recvSw, o.receiveLabel, recvSub, recvEdit)];
     return {
-      items: [item(shareSw, o.shareLabel, shareSub, shareEdit), item(recvSw, o.receiveLabel, recvSub, recvEdit)],
+      items,
       edit, summary,
       render(s) {
         last = s;
         const f = o.flat(s) || {};
+        // Only the iPhone's Bluetooth: its notifications come (their own switch), nothing goes to it.
+        const a = !!(o.ancs && UI.ancsNotifs && UI.ancsNotifs(s));
+        shareSw.disable(a);
+        recvSw.el.classList.toggle('local-setting', a);
+        items[0].classList.toggle('feed-na', a);
+        if (a) {
+          shareSw.set(false);
+          recvSw.set(o.ancs.get(s));
+          shareEdit.hidden = recvEdit.hidden = true;
+          shareSub.textContent = t('Not possible with an iPhone over ANCS');
+          recvSub.textContent = t('From {name}', { name: s.ancs.name || 'iPhone' });
+          return;
+        }
         const m = mesh(s);
         const devs = m ? devicesOf(s, o.feature, o.flat(s)) : [];
         // On: the flat switch, or (Multi-device) any device it goes to.
@@ -190,7 +216,7 @@
         last = s;
         row.hidden = !mesh();
         const sel = o.get(s);
-        row.setHint(sel === 'all' ? t('All devices') : t(sel.length === 1 ? '1 device' : '{count} devices', { count: sel.length }));
+        row.setHint(sel === 'all' ? t('All devices') : !sel.length ? t('Off') : t(sel.length === 1 ? '1 device' : '{count} devices', { count: sel.length }));
       },
     };
   };
@@ -204,13 +230,14 @@
     const more = UI.gearButton(() => show(true)); // the settings, as a gear at the end of the line
     const top = el('div', { class: 'card feed-top' }, [...pk.items, more]);
 
-    // ---- the feed: Drop's bubbles ----
-    const bubbles = el('div', { class: o.kind === 'clip' ? 'hub-bubbles' : 'nf-list' });
+    // ---- the feed: rows, the newest first ----
+    const rows = el('div', { class: 'nf-list' });
     const empty = el('div', { class: 'hub-conv-empty hint', text: o.kind === 'clip' ? t('Nothing copied yet. What you copy here and on the other devices shows up here.') : t('No notifications yet. Notifications from the other devices show up here.') });
-    const scroll = el('div', { class: 'hub-conv-scroll' }, [empty, bubbles]);
-    const clear = UI.button(t('Clear'), () => (o.kind === 'clip' ? api.clearHistory && api.clearHistory() : api.clearNotifHistory && api.clearNotifHistory()), 'small');
+    const scroll = el('div', { class: 'hub-conv-scroll' }, [empty, rows]);
+    const clear = act('clear', t('Clear All'), () => (o.kind === 'clip' ? api.clearHistory() : api.clearNotifHistory()));
+    clear.className = 'gear-btn feed-clear';
     const conv = el('div', { class: 'hub-conv' }, [el('div', { class: 'hub-conv-head web-conv-head' }, [el('div', { class: 'hub-conv-name', text: t('Recent') }), clear]), scroll]);
-    const feed = el('div', { class: 'card web-drop drop-room feed-room' }, [conv]);
+    const feed = el('div', { class: 'card web-drop drop-room feed-room keep-on' }, [conv]); // its list kept here: readable while off
 
     // ---- More settings: Devices and Settings, with Back ----
     const shareRow = UI.row(o.shareWith || t('Share with'), '', [UI.button(t('Edit'), () => edit('out'), 'small')]);
@@ -227,6 +254,8 @@
       settingsView.hidden = !on;
       mainView.hidden = on;
     }
+    settingsView.open = () => show(true); // search: a setting found in here (shared/ui-search.js)
+    UI.onShown(body.parentElement, (shown) => { if (!shown) show(false); }); // left: back to the feed (#484)
 
     // The feed fills the window below the top, as Drop's does.
     const fit = () => {
@@ -239,17 +268,31 @@
     const time = (at) => new Date(at).toLocaleTimeString(I18n.locale || undefined, { hour: 'numeric', minute: '2-digit' });
     const clock = (at) => (UI.clock ? UI.clock(at) : new Date(at).toLocaleDateString());
 
-    function clipBubble(h, i, s) {
+    // What was copied, as a notification's row: every one as wide, an arrow for the way it went.
+    function clipRow(h, i, s) {
       const out = h.dir === 'out';
-      const kids = [el('div', { class: 'hub-from', text: out ? (mesh(s) ? t('Copied here') : t('To {name}', { name: UI.peer(s).name })) : (h.from || UI.peer(s).name) })];
-      if (h.image && h.image.thumb) kids.push(el('img', { class: 'hub-pic', src: h.image.thumb, alt: '' }));
-      kids.push(el('div', { class: 'hub-text' + (h.image ? ' hint' : ''), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim() || t('(whitespace)') }));
-      const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(h.at), title: new Date(h.at).toLocaleString() })]);
+      const ico = el('div', { class: 'nf-ico nf-ico-dir' }, [UI.icon(out ? 'up' : 'down')]);
+      const head = el('div', { class: 'nf-head' }, [
+        el('span', { class: 'nf-app', text: out ? (mesh(s) ? t('Copied here') : t('To {name}', { name: UI.peer(s).name })) : (h.from || UI.peer(s).name) }),
+        el('span', { class: 'nf-time', text: time(h.at), title: new Date(h.at).toLocaleString() }),
+      ]);
+      const text = [head];
+      if (h.image && h.image.thumb) text.push(el('img', { class: 'nf-pic', src: h.image.thumb, alt: '' }));
+      text.push(el('div', { class: 'nf-body' + (h.image ? '' : ' nf-copied'), text: h.image ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}` : (h.text || '').trim().replace(/\n\s*\n/g, '\n') || t('(whitespace)') }));
+      const acts = el('div', { class: 'nf-acts' });
       const a = !h.image && api.openClip && window.ClipAct && ClipAct.of(h.text);
       if (a) acts.append(act('open', t({ link: 'Open', mail: 'Email', call: 'Call' }[a.kind]), () => api.openClip(i)));
       if (!h.image || h.image.copy) acts.append(act('copy', t('Copy'), () => api.copyHistory(i)));
-      kids.push(acts);
-      return el('div', { class: `hub-bubble ${out ? 'out' : 'in'}` }, kids);
+      // Pinned: stays in Recent, through Clear and past Recent items' number (shared/cliprecent.js).
+      if (api.pinHistory) {
+        const p = act('pin', h.pinned ? t('Unpin') : t('Pin'), () => api.pinHistory({ index: i, on: !h.pinned }));
+        if (h.pinned) p.classList.add('on');
+        acts.append(p);
+      }
+      const b = el('div', { class: `nf-row${h.pinned ? ' pinned' : ''}` }, [ico, el('div', { class: 'nf-main' }, text), acts]);
+      // Double-click: copied again at once, as its Copy button does.
+      if (!h.image || h.image.copy) b.ondblclick = (e) => { if (!e.target.closest('button')) { window.getSelection()?.removeAllRanges(); api.copyHistory(i); } };
+      return b;
     }
 
     // A notification as Windows' and macOS' own lists show one, not a chat bubble: the app's icon, the
@@ -295,35 +338,23 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
-      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on]), mesh(s)]);
+      const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, !!x.pinned]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;
-      const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
       empty.hidden = items.length > 0;
-      clear.disabled = !items.length;
+      clear.disabled = !items.some((x) => !x.pinned); // pinned ones stay
       const nodes = [];
       let day = '';
-      if (o.kind !== 'clip') {
-        // Notifications: newest at the top, as a notification list; a day heading between days.
-        for (const { x, times } of collapse(items.slice(0, 100))) {
-          const d = new Date(x.at).toDateString();
-          if (d !== day) { day = d; nodes.push(el('div', { class: 'nf-day', text: clock(x.at) })); }
-          nodes.push(notifRow(x, s, times));
-        }
-        bubbles.replaceChildren(...nodes);
-        if (paint.first) scroll.scrollTop = 0;
-        paint.first = false;
-        return;
-      }
-      // Oldest at the top, as a conversation; a day line between days.
-      const list = items.map((x, i) => [x, i]).slice(0, 100).reverse();
-      for (const [x, i] of list) {
-        const d = new Date(x.at).toDateString();
-        if (d !== day) { day = d; nodes.push(el('div', { class: 'hub-day', text: clock(x.at) })); }
-        nodes.push(clipBubble(x, i, s));
-      }
-      bubbles.replaceChildren(...nodes);
-      if (atEnd || paint.first) scroll.scrollTop = scroll.scrollHeight;
+      // A day heading between days.
+      const add = (at, row) => {
+        const d = new Date(at).toDateString();
+        if (d !== day) { day = d; nodes.push(el('div', { class: 'nf-day', text: d === new Date().toDateString() ? t('Today') : clock(at) })); }
+        nodes.push(row);
+      };
+      if (o.kind === 'clip') items.slice(0, 100).forEach((x, i) => add(x.at, clipRow(x, i, s)));
+      else for (const { x, times } of collapse(items.slice(0, 100))) add(x.at, notifRow(x, s, times));
+      rows.replaceChildren(...nodes);
+      if (paint.first) scroll.scrollTop = 0;
       paint.first = false;
     }
     paint.first = true;

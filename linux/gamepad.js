@@ -5,6 +5,7 @@
 // /dev/uinput, and the uinput module loads now and at every start. linux-helper/bin/twindesk-pad
 // makes the gamepad and feeds it the pad states on its stdin. Loaded only when Real gamepad is on.
 const { execFile, spawn } = require('child_process');
+const Pkexec = require('../shared/pkexec.js'); // pkexec where the app may not gain rights (#515)
 const fs = require('fs');
 const path = require('path');
 
@@ -28,6 +29,7 @@ function writable() {
 const driver = {
   name: 'TwinDesk Gamepad',
   kinds: ['xbox', 'ds4'], // or a PlayStation DualShock 4 (#266)
+  motion: true, // that one with its gyro: feed(…, 'ds4', {motion: true}), 28 bytes a state
 
   async check() {
     if (!fs.existsSync(WRITER)) return { supported: false, message: 'Not in this build of TwinDesk' };
@@ -36,15 +38,15 @@ const driver = {
 
   async install() {
     const r = await new Promise((resolve) => {
-      execFile('pkexec', ['sh', '-c', INSTALL], { timeout: 120000 }, (err, _out, stderr) => resolve({ err, stderr: String(stderr || '').trim() }));
+      execFile(...Pkexec.command('pkexec', ['sh', '-c', INSTALL]), { timeout: 120000 }, (err, _out, stderr) => resolve({ err, stderr: String(stderr || '').trim() }));
     });
     if (r.err) throw new Error(r.err.code === 126 ? 'The password prompt was closed' : (r.stderr.split('\n').pop() || 'pkexec failed'));
     for (let i = 0; i < 30 && !writable(); i++) await new Promise((res) => setTimeout(res, 100));
     if (!writable()) throw new Error('/dev/uinput is there but not this user’s yet: log out and in again');
   },
 
-  feed(onExit, kind) {
-    const p = spawn(WRITER, kind === 'ds4' ? ['ds4'] : [], { stdio: ['pipe', 'ignore', 'pipe'] });
+  feed(onExit, kind, { motion = false } = {}) {
+    const p = spawn(WRITER, kind === 'ds4' ? ['ds4', ...(motion ? ['motion'] : [])] : [], { stdio: ['pipe', 'ignore', 'pipe'] });
     p.stderr.on('data', (d) => console.log('[pad] ' + String(d).trim()));
     p.on('exit', onExit);
     p.on('error', onExit);

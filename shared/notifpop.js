@@ -6,7 +6,8 @@
 // One window per notification, stacked in the corner the system's use (top right on a Mac and
 // Linux, bottom right on Windows), at most MAX; they never take the keyboard until Reply is clicked.
 // look() 'capsule' (#355): a pill at the top centre (icon, title, a line of text) that opens into the
-// whole card while the pointer is on it; the same window, transparent around the pill.
+// whole card while the pointer is on it; the same window, transparent around the pill. at() 'left' or
+// 'right' puts it at that end of the top instead (#692).
 //
 //   const pop = new NotifPop({ corner, getLanguage, act(id, i), reply(id, text), dismiss(id), open(item), copy(code) })
 //   pop.show(item, { icon, from, code })   new, or the same id again: changed in place
@@ -73,12 +74,13 @@ class NotifPop {
       this._arm(w);
       try { w.win.setFocusable(true); w.win.focus(); w.win.webContents.focus(); } catch (_) { /* typed after a click */ }
     });
-    ipcMain.on('notifpop:act', (e, i) => { const w = of(e); if (w && this.opts.act) { this.opts.act(w.id, Number(i)); this._close(w); } });
+    // A button, a Reply or a dismiss that reached nobody (the phone went away) keeps its
+    // window: closing it would throw the typed reply away as if it had been sent.
+    ipcMain.on('notifpop:act', (e, i) => { const w = of(e); if (w && (!this.opts.act || this.opts.act(w.id, Number(i)) !== false)) this._close(w); });
     ipcMain.on('notifpop:reply', (e, text) => {
       const w = of(e);
       if (!w || !this.opts.reply || typeof text !== 'string' || !text.trim()) return;
-      this.opts.reply(w.id, text.slice(0, 5000));
-      this._close(w);
+      if (this.opts.reply(w.id, text.slice(0, 5000)) !== false) this._close(w);
     });
     ipcMain.on('notifpop:copy', (e) => {
       const w = of(e);
@@ -88,7 +90,7 @@ class NotifPop {
     });
     ipcMain.on('notifpop:open', (e) => { const w = of(e); if (w) { if (this.opts.open) this.opts.open(w.item); this._close(w); } });
     ipcMain.on('notifpop:close', (e) => { const w = of(e); if (w) this._close(w); });
-    ipcMain.on('notifpop:dismiss', (e) => { const w = of(e); if (w) { if (this.opts.dismiss) this.opts.dismiss(w.id); this._close(w); } });
+    ipcMain.on('notifpop:dismiss', (e) => { const w = of(e); if (w && (!this.opts.dismiss || this.opts.dismiss(w.id) !== false)) this._close(w); });
   }
 
   _view(w) {
@@ -177,7 +179,13 @@ class NotifPop {
     this._place();
   }
 
-  // The newest nearest the corner, the others stacked away from it. Capsules: top centre, downwards.
+  // Where a capsule starts across the work area: the centre, or the left or right end (#692).
+  _capsuleX(a) {
+    const at = this.opts.at ? this.opts.at() : '';
+    return Math.round(at === 'left' ? a.x + 12 : at === 'right' ? a.x + a.width - CW - 12 : a.x + (a.width - CW) / 2);
+  }
+
+  // The newest nearest the corner, the others stacked away from it. Capsules: along the top, downwards.
   _place() {
     const { screen } = require('electron');
     const a = screen.getPrimaryDisplay().workArea;
@@ -188,7 +196,7 @@ class NotifPop {
       if (!w.win || w.win.isDestroyed()) continue;
       try {
         if (w.capsule) {
-          w.win.setBounds({ x: Math.round(a.x + (a.width - CW) / 2), y: Math.round(a.y + coff), width: CW, height: w.h });
+          w.win.setBounds({ x: this._capsuleX(a), y: Math.round(a.y + coff), width: CW, height: w.h });
           coff += w.h + GAP;
           continue;
         }

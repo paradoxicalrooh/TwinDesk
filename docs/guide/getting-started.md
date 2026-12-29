@@ -48,18 +48,38 @@ phone's USB cable.
 
 You pair once. After that, devices connect by themselves whenever they can reach each other.
 
+### Pair over Bluetooth (no shared network)
+
+The same guide is in the app: **General › Network and Bluetooth › Bluetooth setup guide**.
+
+1. Turn on Bluetooth on both devices and keep them near each other. Allow TwinDesk's Bluetooth
+   permission if the system asks: Mac — **System Settings › Privacy & Security › Bluetooth**;
+   Android — allow **Nearby devices** for TwinDesk;
+   iPhone or iPad — allow **Bluetooth** for TwinDesk.
+2. On each computer, turn on **Bluetooth with phones**, **Bluetooth with computers**, or both
+   (General › Network and Bluetooth).
+3. Open TwinDesk on both devices. The other device appears under **Nearby devices** — you do not
+   pair in the system Bluetooth settings.
+4. Pick it, check both devices show the same 6-digit code, and confirm on both.
+
+Connected over Bluetooth, the device page says so; files and screens may move to Wi-Fi Direct for
+a moment, which is normal. If nothing appears, see
+[Troubleshooting](troubleshooting.md#bluetooth-pairing).
+
 ## 4. Turn on what you want
 
 Every feature starts off and isn't loaded until you switch it on. Each two-way feature has a switch
-per direction, named after your devices. General › Modules hides pages you never use.
+per direction, named after your devices. General › Plugins & Modules hides pages you never use.
 
 ## Android: wireless debugging, once
 
-Files, the clipboard, notifications, calls, texts and photos work right away. The phone's **screen**,
+Files, the clipboard, notifications, calls, texts and photos only need their switches on. To send files
+from the phone, that's **Files › Accept files from** the phone, on the computer. The phone's **screen**,
 its **apps in windows**, **touch**, your **mouse and keyboard on the phone**, its **camera** and its
 **sound** go through wireless debugging:
 
-1. Connect › the wireless debugging card (on the computer or the phone) walks you through it.
+1. On the computer, **Connection › Connect an Android phone or tablet** walks you through it, from installing
+   the app on. The wireless debugging card (on the computer or the phone) has the steps too.
 2. On the phone: **Developer options › Wireless debugging › Pair device with pairing code**, and type
    the code on the computer, or in TwinDesk's notification on the phone.
 3. From then on TwinDesk turns wireless debugging on when it needs it and follows its port.
@@ -84,7 +104,7 @@ a file manager or `adb install`. Open it on the TV: computers with TwinDesk open
 are listed. Pick one, check that the TV and the computer show the same code, and confirm on both.
 Then, from the computer: Share screen picks the TV like a phone, Audio plays on it, and File Sharing
 sends files to its Downloads › TwinDesk. For the computer's cursor and keyboard on the TV, switch on
-**TwinDesk TV: cursor and keyboard** in the TV's Settings › Accessibility, then place the TV next to
+**TwinDesk TV** in the TV's Settings › Accessibility, then place the TV next to
 the computer's screen as you would a phone.
 
 ## Many devices at once

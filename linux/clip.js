@@ -5,6 +5,8 @@
 const clipboard = require('./wlclip').clipboard(); // wl-clipboard on Wayland desktops that need it (#97)
 const P = require('../shared/protocol.js');
 const { ClipImages, trimPictures, itemView } = require('../shared/clipimage.js');
+const Recent = require('../shared/cliprecent.js');
+const { putText } = require('../shared/clipput.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
 const eclip = require('../shared/eclip.js');
 
@@ -35,6 +37,7 @@ class Clip {
     this.awayTimer = setInterval(() => this._awayLook(), 2000);
     if (this.awayTimer.unref) this.awayTimer.unref();
     this.poll = null;
+    this.pollToken = null; // the poll that is running: a read from an older one is dropped
     this.ticks = 0;
     this.seen = null; // last clipboard text the instant poll saw
     this.formats = ''; // … and the formats on it, for a new picture
@@ -95,7 +98,7 @@ class Clip {
   // Call after settings.clipboard changed.
   applySettings() {
     const c = this.cfg;
-    if (c.historySize < this.history.length) this.history.length = c.historySize;
+    this.history = Recent.trim(this.history, c.historySize); // pinned ones stay
     if (c.enabled && c.send && c.mode === 'instant' && this.link.status.state === 'connected') this._startPoll();
     else this._stopPoll();
     this.sendPolicy();
@@ -109,43 +112,54 @@ class Clip {
 
   _startPoll() {
     if (this.poll) return;
+    // wl-paste and Klipper both give up after 2 s, so a read can fail or outlast POLL_MS: a failed
+    // one is swallowed, only one runs at a time, and a read from a stopped poll no longer lands (#586).
+    const token = this.pollToken = {};
+    let reading = true;
     // New copies only: what is already on the clipboard when instant mode starts stays here.
-    readText().then((t) => { this.seen = t; });
-    eclip.formats(clipboard).then((f) => { this.formats = f.join(); });
+    readText().then((t) => { if (this.pollToken === token) this.seen = t; }).catch(() => {}).finally(() => { reading = false; });
+    eclip.formats(clipboard).then((f) => { if (this.pollToken === token) this.formats = f.join(); }).catch(() => {});
     this.copied = false;
     this.poll = setInterval(async () => {
-      const t = await readText();
-      const list = await eclip.formats(clipboard);
-      const formats = list.join();
-      // A new picture: the helper saw a copy, the formats changed, or (no helper) now and then.
-      const picture = !t && this.images.canSend && list.some((f) => /^image\//.test(f)) &&
-        (this.copied || formats !== this.formats || (!this.watched && ++this.ticks % IMAGE_POLL_EVERY === 0));
-      this.copied = false;
-      this.formats = formats;
-      if (t === this.seen && !picture) return;
-      this.seen = t;
-      this.sendIfChanged('instant');
+      if (reading || this.putting || this.pollToken !== token) return;
+      reading = true;
+      try {
+        const t = await readText();
+        if (this.pollToken !== token || this.putting) return;
+        const list = await eclip.formats(clipboard);
+        if (this.pollToken !== token) return;
+        const formats = list.join();
+        // A new picture: the helper saw a copy, the formats changed, or (no helper) now and then.
+        const picture = !t && this.images.canSend && list.some((f) => /^image\//.test(f)) &&
+          (this.copied || formats !== this.formats || (!this.watched && ++this.ticks % IMAGE_POLL_EVERY === 0));
+        this.copied = false;
+        this.formats = formats;
+        if (t === this.seen && !picture) return;
+        this.seen = t;
+        await this.sendIfChanged('instant');
+      } catch (_) { /* clipboard temporarily unavailable */ }
+      finally { reading = false; }
     }, POLL_MS);
   }
 
   _stopPoll() {
     clearInterval(this.poll);
     this.poll = null;
+    this.pollToken = null;
   }
 
   _remember(dir, item, at = Date.now()) {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSync.sent = null; else this.lastSync.received = null;
-    const n = this.cfg.historySize;
-    if (!n) return;
-    if (typeof item === 'string') {
-      this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
-      item = { text: item, size: Buffer.byteLength(item, 'utf8') };
-    }
-    this.history.unshift({ dir, at, ...item });
-    if (this.history.length > n) this.history.length = n;
+    // Pause, Move to the top, pinned items: shared/cliprecent.js
+    this.history = Recent.add(this.history, dir, item, { cfg: this.cfg, at, extra: {} });
     trimPictures(this.history);
+  }
+
+  // What is on the clipboard afterwards: the text, or the old one if the write didn't land (#462).
+  _putText(text) {
+    return putText(this, text, readText, (t) => clipboard.writeText(t));
   }
 
   async _onClip(m) {
@@ -153,9 +167,9 @@ class Clip {
     if (!c.enabled || !c.receive || !P.clipAllowed(m.text)) return;
     this.images.text();
     this.lastSync.received = m.text;
-    this.seen = m.text; // so instant mode doesn't bounce it back
-    if ((await readText()) !== m.text) clipboard.writeText(m.text);
+    const landed = await this._putText(m.text);
     this._remember('in', m.text);
+    if (landed !== m.text) this.lastSync.sent = landed; // the old text still there is not a new copy
     this.onChange();
   }
 
@@ -216,14 +230,17 @@ class Clip {
       this.seen = '';
       return;
     }
-    clipboard.writeText(h.text);
-    this.seen = h.text;
     if (h.dir === 'out') this.lastSync.sent = null;
+    this._putText(h.text).then((landed) => { if (landed !== h.text) this.lastSync.sent = landed; });
   }
 
   clearHistory() {
-    this.history = [];
+    this.history = Recent.clear(this.history); // pinned ones stay
     this.onChange();
+  }
+
+  pinHistory(index, on) {
+    if (Recent.pin(this.history, index, on)) this.onChange();
   }
 
   // ---- Clipboard › Queue copies while away (shared/clipqueue.js) ----
@@ -253,7 +270,7 @@ class Clip {
   // The other side takes queued copies (its clip.policy says queue): they go now, into its Recent.
   _flushQueue() {
     const c = this.cfg;
-    if (!c.enabled || !c.send || !this.queue.size || !this.link.status.state === 'connected') return;
+    if (!c.enabled || !c.send || !this.queue.size || this.link.status.state !== 'connected') return;
     const m = this.queue.take();
     if (!this.link.send(m)) { for (const x of m.items) this.queue.add(x.text, c.maxKB); return; }
     for (const x of m.items) this._remember('out', x.text, x.at);
@@ -270,11 +287,9 @@ class Clip {
     for (const x of items) this._remember('in', x.text, x.at);
     if (c.queueLatest) {
       const last = items[items.length - 1].text;
-      let same = false;
-      try { same = (await readText()) === last; } catch (_) { /* write it */ }
-      if (!same) try { clipboard.writeText(last); } catch (_) { /* busy */ }
       this.lastSync.received = last;
-      this.seen = last;
+      const landed = await this._putText(last);
+      if (landed !== last) this.lastSync.sent = landed; // the old text still there is not a new copy
     }
     this.onChange();
   }

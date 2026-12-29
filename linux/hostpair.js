@@ -17,10 +17,11 @@ const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
 class Pairing extends EventEmitter {
   // identity: {id, name, fp}; busy() -> true while this computer is a guest of another computer;
   // yieldTo() ends that guest session when a phone takes the session over.
-  constructor(server, identity, { busy = () => false, yieldTo = () => {} } = {}) {
+  constructor(server, identity, { busy = () => false, yieldTo = () => {}, keep = () => false } = {}) {
     super();
     this.busy = busy;
     this.yieldTo = yieldTo;
+    this.keep = keep; // Connection › Keep the connected device: a phone doesn't take the session by itself
     this.server = server;
     this.id = identity;
     this.paired = store.read('paired.json', []);
@@ -189,6 +190,7 @@ class Pairing extends EventEmitter {
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.id, macName: this.id.name, os: P.OS.LINUX });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);
+    if (P.isPhoneOs(p.os)) this.expect(p.id); // allowed here just now: its first hello may take the session
     if (p.qr && this.consumeQr) this.consumeQr();
     this._clear();
   }
@@ -211,6 +213,11 @@ class Pairing extends EventEmitter {
     // whoever holds the session is let go. Else a computer waits while another device holds it.
     const takeover = msg.takeover === true || (this.expected && this.expected.id === e.id && Date.now() < this.expected.until);
     const held = this.server.current && this.server.current.authed && this.server.current.deviceId !== e.id ? this.server.current : null;
+    if (phone && !takeover && this.keep()) {
+      const grace = this.server.phoneGrace;
+      if (held || (grace && grace.id !== e.id && Date.now() < grace.until)) return this.server.fail(ctx, P.E.BUSY, `In use by ${(held && held.name) || this._phoneName()}`);
+      if (this.busy()) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
+    }
     if (phone || takeover) {
       this.expected = null;
       if (this.busy()) this.yieldTo();
@@ -255,8 +262,8 @@ class Pairing extends EventEmitter {
     e.lastSeen = Date.now();
     this._save();
     ctx.fxWanted = msg.fx === 1;
-    ctx.fx2Wanted = msg.fx2 === 1; // fast files v2 (shared/fx2.js)
-    ctx.fxPlainWanted = msg.fxPlain === 1; // unencrypted file transfers allowed (shared/fastfile.js plainOffer)
+    ctx.fx2Wanted = msg.fx2 === 1 && !require('../shared/ports.js').one(); // fast files v2 (shared/fx2.js)
+    ctx.fxPlainWanted = msg.fxPlain === 1 && !require('../shared/ports.js').one(); // unencrypted file transfers allowed (shared/fastfile.js plainOffer)
     ctx.ilWanted = msg.il && typeof msg.il === 'object' ? msg.il : null; // the input lane (shared/inputlane.js)
     this.server.authenticate(ctx, { deviceId: e.id, name: e.name, os: e.os || P.OS.WIN }, {
       t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: this.id.id, macName: this.id.name, os: P.OS.LINUX,

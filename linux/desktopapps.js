@@ -18,7 +18,10 @@ const dataDirs = () => [
   '/var/lib/flatpak/exports/share', path.join(HOME, '.local/share/flatpak/exports/share'), '/var/lib/snapd/desktop',
 ].filter((d, i, a) => d && a.indexOf(d) === i);
 
-// One [Desktop Entry] group as {key: value} (unlocalized keys, plus Name[<lang>]).
+// One [Desktop Entry] group as {key: value} (unlocalized keys, plus Name[<lang>]). A value's
+// own string escapes are undone here (the spec's \s \n \t \r \\), before anything reads the
+// value: a Name shows its space, and the Exec line's quoting (argv) sees what the file meant.
+const unescape = (v) => v.replace(/\\([sntr\\])/g, (_, c) => ({ s: ' ', n: '\n', t: '\t', r: '\r', '\\': '\\' }[c]));
 function parse(text) {
   const out = {};
   let inMain = false;
@@ -27,15 +30,32 @@ function parse(text) {
     if (l.startsWith('[')) { inMain = l === '[Desktop Entry]'; continue; }
     if (!inMain || !l || l.startsWith('#')) continue;
     const i = l.indexOf('=');
-    if (i > 0) out[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+    if (i > 0) out[l.slice(0, i).trim()] = unescape(l.slice(i + 1).trim());
   }
   return out;
 }
 
 const lang = String(process.env.LANG || '').split(/[.@]/)[0]; // "de_DE"
 
+// TryExec (Desktop Entry spec): the program is installed only if this file is there and
+// executable — an absolute path as it is, a bare name looked up in $PATH. An entry whose
+// TryExec is gone (the app was removed, its .desktop left behind) is not shown, as in the
+// app menu; without this it was offered and opening it silently did nothing.
+const tryExecCache = new Map();
+function tryExecOk(tryExec) {
+  if (!tryExec) return true;
+  if (tryExecCache.has(tryExec)) return tryExecCache.get(tryExec);
+  const runnable = (p) => { try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile(); } catch (_) { return false; } };
+  const ok = tryExec.includes('/')
+    ? runnable(tryExec)
+    : String(process.env.PATH || '').split(':').some((d) => runnable(path.join(d || '.', tryExec)));
+  tryExecCache.set(tryExec, ok);
+  return ok;
+}
+
 // [{id, name, exec, icon, wmClass, file}], sorted by name. id = the desktop file id ("org.gnome.Calculator.desktop").
 function list() {
+  tryExecCache.clear(); // an app installed or removed since the last list counts now
   const seen = new Set();
   const apps = [];
   const desktop = String(process.env.XDG_CURRENT_DESKTOP || '').split(':').filter(Boolean);
@@ -60,6 +80,7 @@ function list() {
       if (e.OnlyShowIn && desktop.length && !e.OnlyShowIn.split(';').some((x) => desktop.includes(x))) continue;
       if (e.NotShowIn && e.NotShowIn.split(';').some((x) => desktop.includes(x))) continue;
       if (e.Terminal === 'true') continue; // no window of its own to show
+      if (!tryExecOk(e.TryExec)) continue; // not installed any more: the menu doesn't show it either
       const name = e['Name[' + lang + ']'] || e['Name[' + lang.split('_')[0] + ']'] || e.Name || id;
       apps.push({ id, name, exec: e.Exec, icon: e.Icon || '', wmClass: e.StartupWMClass || '', file });
     }
@@ -74,7 +95,9 @@ function argv(exec, entry) {
   for (let i = 0; i < exec.length; i++) {
     const c = exec[i];
     if (q) {
-      if (c === '\\' && i + 1 < exec.length) cur += exec[++i];
+      // In quotes a backslash escapes only " ` $ and itself; before anything else it is the
+      // argument's own backslash (a path's), kept as it is.
+      if (c === '\\' && i + 1 < exec.length && '"`$\\'.includes(exec[i + 1])) cur += exec[++i];
       else if (c === '"') q = false;
       else cur += c;
     } else if (c === '"') { q = true; any = true; }

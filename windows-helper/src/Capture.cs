@@ -70,10 +70,12 @@ namespace MacShare
         double push; DateTime lastPush, pushSince;
         bool retArmed; string retSide; double retResistance, retPush; DateTime retLast, retSince;
 #endif
-        // No new crossing within CooldownMs of the last one, either way (kvmConfig cooldownMs,
-        // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through only counts once the pointer
-        // moved 8 px inward or GuardMs passed, so the end of a flick doesn't bounce straight back.
+        // On the edge the pointer arrived through: outbound crossing waits CooldownMs (kvmConfig
+        // cooldownMs, kvm.crossCooldownMs). Inward motion or another edge is unaffected.
         public int CooldownMs = 250;
+        // The same edge: no crossing back until inward ArrivalGuardPx or ArrivalGuardMs (kvmConfig).
+        public int ArrivalGuardMs = 500;
+        public int ArrivalGuardPx = 8;
         // A push crosses once it went the resistance outward and lasted DwellMs (kvmConfig dwellMs,
         // KVM_EDGE_DWELL_MS; none with no resistance): the end of a quick flick that reaches the edge
         // is over by then, a push meant to cross goes on.
@@ -125,7 +127,6 @@ namespace MacShare
             }
             return false;
         }
-        const int GuardMs = 500;
         DateTime lastCross = DateTime.MinValue, arrivalAt;
         string arrivalSide; double arrivalInward;
 
@@ -172,16 +173,17 @@ namespace MacShare
         // (screen pixels); the shelf opens under the pointer and the drag's drop lands in it.
         public volatile bool ShelfWatch;
         bool shelfDown;
-        int shelfX, shelfY;
+        int shelfX, shelfY, shelfDownX, shelfDownY;
         void ShelfStep(int msg, Native.MSLLHOOKSTRUCT m)
         {
             if ((m.flags & Native.LLMHF_INJECTED) != 0) return;
-            if (msg == Native.WM_LBUTTONDOWN) { shelfDown = true; shelfX = m.pt.x; shelfY = m.pt.y; Shake.Shelf.Reset(); return; }
+            if (msg == Native.WM_LBUTTONDOWN) { shelfDown = true; shelfX = shelfDownX = m.pt.x; shelfY = shelfDownY = m.pt.y; Shake.Shelf.Reset(); return; }
             if (msg == Native.WM_LBUTTONUP) { shelfDown = false; return; }
             if (msg != Native.WM_MOUSEMOVE || !shelfDown) return;
             int dx = m.pt.x - shelfX, dy = m.pt.y - shelfY;
             shelfX = m.pt.x; shelfY = m.pt.y;
             if (!Shake.Shelf.Step(dx, dy)) return;
+            if (AppWindows.InMoveSize() || AppWindows.MouseHeldByApp(shelfDownX, shelfDownY)) return; // only something dragged (#664)
             Dictionary<string, object> e = new Dictionary<string, object>();
             e["event"] = "shelfShake"; e["x"] = m.pt.x; e["y"] = m.pt.y;
             emit(e);
@@ -260,7 +262,7 @@ namespace MacShare
 #if !MULTI
         public void Begin(bool mouse, bool keys)
         {
-            if (capturing) { capMouse = mouse; capKeys = keys; return; }
+            if (capturing) { bool more = keys && !capKeys; capMouse = mouse; capKeys = keys; if (more) KeysFirst(); return; }
             mouseArrivalGuard = false;
             capturing = true; capMouse = mouse; capKeys = keys;
             CrossingReset();
@@ -284,12 +286,16 @@ namespace MacShare
             }
             push = 0;
             lastCross = DateTime.UtcNow; arrivalSide = null;
+            KeysFirst();
         }
 
         // side == null: put the pointer back where capture began.
         public void Stop(string side, double offset)
         {
-            if (!capturing) return;
+            // Not capturing here can still mean a blank cursor: the agent that hid it may
+            // have exited on a desktop change (#473). Shown again only if it is blank, so the
+            // other stops (home, a refused take) don't log and retry for nothing.
+            if (!capturing) { HideCursor.ShowIfBlank(); return; }
             // The guard first: a move the hook sees once capturing is off must already meet it.
             Point p = side != null ? Screens.EdgePoint(side, offset) : saved;
             if (capMouse)
@@ -365,18 +371,27 @@ namespace MacShare
 #endif
         }
 
-        // False while a crossing through `side` has to wait (cooldown, arrival guard). `outward`: this
-        // move's outward part for that side (negative = inward).
+        // False while a crossing through `side` has to wait (arrival-edge cooldown or guard).
+        // `outward`: this move's outward part for that side (negative = inward).
         bool MayCross(string side, double outward)
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - lastCross).TotalMilliseconds < CooldownMs) return false;
-            if (arrivalSide != null && arrivalSide == side)
+            if (arrivalSide == null) return true;
+            if (arrivalSide != side)
             {
-                if (outward < 0) arrivalInward -= outward;
-                if ((now - arrivalAt).TotalMilliseconds < GuardMs && arrivalInward < 8) return false;
-                arrivalSide = null;
+                if (outward > 0) { arrivalSide = null; arrivalInward = 0; }
+                return true;
             }
+            if (outward < 0) arrivalInward -= outward;
+            if (outward > 0)
+            {
+                if (CooldownMs > 0 && (now - arrivalAt).TotalMilliseconds < CooldownMs) return false;
+                if (ArrivalGuardMs > 0 && arrivalInward < ArrivalGuardPx && (now - arrivalAt).TotalMilliseconds < ArrivalGuardMs) return false;
+                arrivalSide = null;
+                arrivalInward = 0;
+                return true;
+            }
+            if (ArrivalGuardMs > 0 && arrivalInward < ArrivalGuardPx && (now - arrivalAt).TotalMilliseconds < ArrivalGuardMs) return false;
             return true;
         }
 
@@ -439,6 +454,7 @@ namespace MacShare
         void Tick()
         {
             HideCursor.Retry();
+            KeysFirstTick();
 #if FULLKVM
             // The Full KVM agent (Agent.cs) reaches every desktop, one at a time: another input desktop
             // now, so the service starts the agent there. Out at once: this one's input lands nowhere.
@@ -712,7 +728,7 @@ namespace MacShare
             Native.POINT p;
             Native.GetCursorPos(out p);
             if (retArmed) { FeedReturn(p.x, p.y, dx, dy); return; }
-            if (!DriveOther || (AnyButtonDown() && !AppWindows.Grabbing)) { push = 0; return; } // Rule 6: no crossing mid-drag
+            if (!DriveOther || HoldReturn || (AnyButtonDown() && !AppWindows.Grabbing)) { push = 0; return; } // Rule 6: no crossing mid-drag
             if (!EdgeAllowed()) { push = 0; return; } // hold-to-cross: not without the key (Crossing.cs)
             if (PortalStep(new Point(p.x, p.y), dx, dy)) return; // through a cursor portal (Portals.cs)
             if (Side == null || PortalCovers(p.x, p.y, Side)) { push = 0; return; } // a portal owns its stretch

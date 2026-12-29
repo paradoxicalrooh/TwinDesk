@@ -15,15 +15,15 @@ import java.util.Locale
 object I18n {
     // What General offers, each in its own language.
     val LANGUAGES = listOf(
-        "en" to "English", "zh-CN" to "简体中文", "ru" to "Русский", "tr" to "Türkçe", "pt-BR" to "Português (Brasil)", "de" to "Deutsch", "es" to "Español", "he" to "עברית",
+        "en" to "English", "zh-CN" to "简体中文", "zh-TW" to "繁體中文", "ru" to "Русский", "tr" to "Türkçe", "pt-BR" to "Português (Brasil)", "de" to "Deutsch", "es" to "Español", "he" to "עברית", "pl" to "Polski", "pa" to "ਪੰਜਾਬੀ", "it" to "Italiano", "uk" to "Українська", "si" to "සිංහල", "id" to "Bahasa Indonesia", "fr" to "Français", "ar" to "العربية", "fa" to "فارسی", "ko" to "한국어",
     )
     // Shown before each name in the picker.
-    val FLAGS = mapOf("en" to "🇬🇧", "zh-CN" to "🇨🇳", "ru" to "🇷🇺", "tr" to "🇹🇷", "pt-BR" to "🇧🇷", "de" to "🇩🇪", "es" to "🇪🇸", "he" to "🇮🇱")
+    val FLAGS = mapOf("en" to "🇬🇧", "zh-CN" to "🇨🇳", "ru" to "🇷🇺", "tr" to "🇹🇷", "pt-BR" to "🇧🇷", "de" to "🇩🇪", "es" to "🇪🇸", "he" to "🇮🇱", "pl" to "🇵🇱", "pa" to "🇮🇳", "it" to "🇮🇹", "uk" to "🇺🇦", "si" to "🇱🇰", "id" to "🇮🇩", "fr" to "🇫🇷", "ar" to "🇪🇬", "fa" to "🇮🇷", "ko" to "🇰🇷")
     private const val PREF = "language"
 
     // Read by every tr(): Compose redraws what it drew with it when the language changes.
     var lang by mutableStateOf("en"); private set
-    val isRtl: Boolean get() = lang == "he"
+    val isRtl: Boolean get() = lang == "he" || lang == "ar" || lang == "fa"
     @Volatile private var messages: Map<String, String> = emptyMap()
     private var app: Context? = null
 
@@ -45,17 +45,30 @@ object I18n {
 
     private fun known(code: String) = LANGUAGES.any { it.first == code }
 
-    // As on the desktop: Chinese in Simplified Chinese (Traditional scripts and regions stay English),
-    // Russian, Turkish, and any Portuguese (Brazil, Portugal…) in Brazilian Portuguese.
+    // An explicit Chinese script takes priority over the region.
+    fun locale(): Locale = Locale.forLanguageTag(lang)
+
     fun resolve(pref: String, system: Locale = Locale.getDefault()): String = when {
         known(pref) -> pref
-        system.language == "zh" && system.script != "Hant" && system.country !in setOf("TW", "HK", "MO") -> "zh-CN"
+        system.language == "zh" && (system.script == "Hant" || system.script != "Hans" && system.country in setOf("TW", "HK", "MO")) -> "zh-TW"
+        system.language == "zh" -> "zh-CN"
         system.language == "ru" -> "ru"
         system.language == "tr" -> "tr"
         system.language == "pt" -> "pt-BR"
         system.language == "de" -> "de"
         system.language == "es" -> "es"
         system.language == "he" || system.language == "iw" -> "he"
+        system.language == "pl" -> "pl"
+        system.language == "it" -> "it"
+        system.language == "uk" -> "uk"
+        system.language == "si" -> "si"
+        system.language == "id" || system.language == "in" -> "id"
+        system.language == "fr" -> "fr"
+        system.language == "ar" -> "ar"
+        system.language == "fa" -> "fa"
+        system.language == "ko" -> "ko"
+        // The Punjabi catalog is Gurmukhi: only pa with a Gurmukhi script, or no script outside Pakistan, picks it on its own.
+        system.language == "pa" && (system.script == "Guru" || system.script.isEmpty() && system.country != "PK") -> "pa"
         else -> "en"
     }
 

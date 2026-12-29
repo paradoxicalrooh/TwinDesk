@@ -5,7 +5,8 @@
 // are gone (shared/traymenu.js), and before it went off its page's own switch was turned off, so
 // its main-process side (already loaded only while switched on) never starts. Off and on apply
 // after a restart: the window's scripts are fixed at load.
-//   settings.modules: { off: [ids], was: [ids that were switched on when they went off] }
+//   settings.modules: { off: [ids], was: [ids that were switched on when they went off], gone?: [ids of `off`
+//   uninstalled in the Plugins window (shared/plugins-app.js): not listed in General › Modules either] }
 //   The window gets the ids that are off at start in its URL: ?off=terminal,camera (offQuery).
 // CommonJS in main and tests, a plain <script> in renderers (window.TdModules).
 'use strict';
@@ -16,6 +17,8 @@
   // id, the sidebar pages it holds (every app's ids: the Mac's share/receive are the PC's and
   // Linux's pc-mac/mac-pc), and the page scripts that only it needs (any of `of` on loads one).
   const LIST = [
+    { id: 'home', label: 'Home', pages: ['home'] }, // off: TwinDesk opens to Connection (shared/ui-home.js)
+    { id: 'explore', label: 'Explore', pages: ['explore'] }, // off: no Explore page, card or preview (shared/ui-explore.js)
     { id: 'share', label: 'Share screen', pages: ['share', 'pc-mac'] },
     { id: 'receive', label: 'Receive screen', pages: ['receive', 'mac-pc'] },
     { id: 'apps', label: 'Apps', pages: ['apps'] },
@@ -26,16 +29,20 @@
     { id: 'clipboard', label: 'Clipboard', pages: ['clipboard'] },
     { id: 'notifications', label: 'Notifications', pages: ['notifications'] },
     { id: 'files', label: 'Files', pages: ['files'] },
+    // Parts of the Files page, without a page of their own (part: whose). Their ids aren't the store's Flick plugin's ('flick').
+    { id: 'edgeflick', label: 'Flick (file drags)', pages: [], part: 'files' }, // off: no Flick tab, nothing drawn, files flicked here are refused (shared/flick-land.js)
+    { id: 'fileshelf', label: 'File Shelf', pages: [], part: 'files' }, // off: no tab, no window, no tray item, the pointer isn't watched
     { id: 'mount', label: 'Mount', pages: ['mount'] },
     { id: 'audio', label: 'Audio', pages: ['audio'] },
     { id: 'camera', label: 'Camera', pages: ['camera'] },
+    { id: 'controller', label: 'Controller', pages: ['controller'] },
     { id: 'rezume', label: 'ReZume', pages: ['rezume'] },
     { id: 'terminal', label: 'Terminal', pages: ['terminal'] },
-    { id: 'calls', label: 'Calls', pages: ['calls'] },
-    { id: 'messages', label: 'Messages', pages: ['messages'] },
+    { id: 'calls', label: 'Calls', pages: ['calls', 'ios-calls'] },
+    { id: 'messages', label: 'Messages', pages: ['messages', 'ios-messages'] },
     { id: 'media', label: 'Media', pages: ['media'] },
     { id: 'pfiles', label: 'Phone files', pages: ['pfiles'] },
-    { id: 'papps', label: 'Phone apps', pages: ['papps'] },
+    { id: 'papps', label: 'Phone apps', pages: ['papps', 'ios-papps'] },
     { id: 'mirror', label: 'Phone screen', pages: ['mirror', 'ios-mirror'] },
     { id: 'deck', label: 'Deck', pages: ['deck'] },
     { id: 'drop', label: 'Drop', pages: ['drop'] }, // off: no conversation with other devices (shared/drop-host.js isn't started)
@@ -48,18 +55,18 @@
     { id: 'phoneunlock', label: 'Phone unlock', pages: ['biounlock'] }, // TwinDesk Professional: a phone's fingerprint or Face ID unlocks this computer (shared/ui-fullkvm.js)
   ];
   // Always there: not modules.
-  const FIXED = ['general', 'about', 'connection', 'overview', 'android-overview', 'ios-overview', 'phone', 'setup'];
+  const FIXED = ['general', 'about', 'connection', 'overview', 'android-overview', 'ios-overview', 'ancs-home', 'phone', 'setup'];
   // Page scripts (basenames) that only modules use: loaded when any of the modules is on.
   const SCRIPTS = {
     'ui-display.js': ['share'], 'ui-share.js': ['share'], 'ui-fullkvm.js': ['fullkvm', 'phoneunlock'],
     'ui-display-pc.js': ['receive'], 'ui-receive.js': ['receive'],
     'kvm-geom.js': ['cursor'], 'kvm-map-ui.js': ['cursor'], 'cursor-portals.js': ['cursor'], 'ui-cursor-portals.js': ['cursor'], 'ui-cursor.js': ['cursor'], 'mesh-intro.js': ['cursor', 'multi'],
-    'ui-keyboard.js': ['keyboard'], 'ui-timeline.js': ['activity'], 'timeline.js': ['activity'], 'ui-clipboard.js': ['clipboard'], 'ui-notifs.js': ['notifications'],
-    'ui-mic.js': ['audio'], 'ui-audio.js': ['audio'], 'ui-camera.js': ['camera'], 'ui-pads.js': ['camera'], 'ui-remote.js': ['remote'],
-    'ui-terminal.js': ['terminal'], 'ui-files.js': ['files'], 'ui-drive.js': ['files'], 'ui-mount.js': ['mount'], 'ui-apps.js': ['apps'],
-    'ui-mirror.js': ['mirror', 'papps'], 'ui-ios-screen.js': ['mirror'], 'ui-multi.js': ['multi'],
+    'ui-keyboard.js': ['keyboard'], 'key-presets.js': ['keyboard'], 'ui-key-presets.js': ['keyboard'], 'ui-timeline.js': ['activity'], 'timeline.js': ['activity'], 'ui-clipboard.js': ['clipboard'], 'ui-notifs.js': ['notifications'],
+    'ui-mic.js': ['audio'], 'ui-audio.js': ['audio'], 'ui-camera.js': ['camera'], 'ui-pads.js': ['controller'], 'ui-remote.js': ['remote'],
+    'ui-terminal.js': ['terminal'], 'ui-files.js': ['files'], 'ui-drive.js': ['files'], 'ui-qrshare.js': ['files'], 'ui-flick.js': ['edgeflick'], 'ui-shelf.js': ['fileshelf'], 'ui-mount.js': ['mount'], 'ui-apps.js': ['apps'],
+    'ui-mirror.js': ['mirror', 'papps'], 'ui-papps.js': ['papps'], 'ui-apps-share.js': ['papps'], 'ui-ios-screen.js': ['mirror'], 'ui-multi.js': ['multi'],
     'ui-calls.js': ['calls'], 'ui-messages.js': ['messages'], 'ui-media.js': ['media'], 'ui-pfiles.js': ['pfiles'],
-    'ui-deck.js': ['deck'], 'deck-model.js': ['deck'], 'deck-catalog.js': ['deck'], 'deck-icons.js': ['deck'],
+    'ui-deck.js': ['deck'], 'deck-model.js': ['deck'], 'deck-catalog.js': ['deck'], 'deck-icons.js': ['deck', 'keyboard'],
     'ui-ios-sign.js': ['iossign'],
     'ui-drop.js': ['drop'], 'ui-debug.js': ['debug'],
   };
@@ -69,7 +76,11 @@
 
   const ids = (v) => [...new Set((Array.isArray(v) ? v : []).filter((x) => IDS.includes(x)))];
   // settings.modules from a file or the UI, always well-formed.
-  const normalize = (v) => ({ off: ids(v && v.off), was: ids(v && v.was) });
+  const normalize = (v) => {
+    const off = ids(v && v.off);
+    const gone = ids(v && v.gone).filter((id) => off.includes(id));
+    return { off, was: ids(v && v.was), ...(gone.length ? { gone } : {}) };
+  };
   const isOn = (cfg, id) => !normalize(cfg).off.includes(id);
   // The module a page belongs to, or null (fixed, or not a module page).
   const ofPage = (page) => byPage[page] || null;
@@ -84,11 +95,16 @@
   const offQuery = (cfg) => normalize(cfg).off.join(',');
   // A switch changed: on → leaves `off`; off → joins it, remembering whether its page was on (its
   // page switches it back on at the first start with the module on: restore, then restored).
-  function set(cfg, id, on, wasOn) {
+  // gone: off, and uninstalled (off already: what its page was stays remembered).
+  function set(cfg, id, on, wasOn, gone) {
     const c = normalize(cfg);
     if (!IDS.includes(id)) return c;
+    const others = (c.gone || []).filter((x) => x !== id);
+    delete c.gone;
+    if (!on && gone) others.push(id);
+    if (others.length) c.gone = others;
     if (on) c.off = c.off.filter((x) => x !== id);
-    else {
+    else if (!c.off.includes(id) || wasOn) {
       c.off = [...new Set([...c.off, id])];
       c.was = wasOn ? [...new Set([...c.was, id])] : c.was.filter((x) => x !== id);
     }
@@ -103,7 +119,7 @@
   function view(cfg, atStart) {
     const c = normalize(cfg);
     const a = ids(atStart);
-    return { off: c.off, atStart: a, restart: c.off.length !== a.length || c.off.some((x) => !a.includes(x)), restore: restore(c, a) };
+    return { off: c.off, atStart: a, restart: c.off.length !== a.length || c.off.some((x) => !a.includes(x)), restore: restore(c, a), ...(c.gone ? { gone: c.gone } : {}) };
   }
 
   const api = { view, LIST, FIXED, IDS, SCRIPTS, normalize, isOn, ofPage, pageOff, scriptOn, offQuery, set, restore, restored };

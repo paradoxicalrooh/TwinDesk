@@ -40,6 +40,7 @@ import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
@@ -124,7 +125,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (core.hub.perm("files") != "none") add("fs")
     }
     // A phone older than caps: an iPhone has no messages or storage to browse; an Android phone has all.
-    private fun defaultCaps(os: String) = if (os == "ios") setOf("clip", "notifs", "files", "screen", "photos")
+    fun defaultCaps(os: String) = if (os == "ios") setOf("clip", "notifs", "files", "screen", "photos")
         else setOf("clip", "notifs", "files", "screen", "photos", "messages", "fs", "sound")
     @Volatile var message = ""; private set
 
@@ -187,7 +188,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (waitingFor.isNotEmpty()) {
             val f = core.discovery.phones[waitingFor]
             if (f != null && f.port > 0) { waitingFor = ""; main.post { connect(f) } }
-            else if (now > waitUntil) { waitingFor = ""; message = tr("{name} didn’t answer. Open TwinDesk on it, or turn on Host for other phones there.", "name" to (f?.name ?: tr("That phone"))); core.changed() }
+            else if (now > waitUntil) { waitingFor = ""; message = tr("No answer from {name}. Open TwinDesk there, or turn on Host.", "name" to (f?.name ?: tr("That phone"))); core.changed() }
         }
         if (ticks % 5 == 0) hosting()
     }
@@ -297,7 +298,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 p.code = Proto.sasCode(myFp, p.nw, p.nm)
                 Log.i("TwinDesk", "peer: pairing code ready for ${p.name}")
                 core.changed()
-                main.post { Notify.peer(ctx, tr("Pair with {name}?", "name" to p.name), tr("Check that both phones show the same code in TwinDesk.")) }
+                main.post { Notify.peer(ctx, tr("Pair with {name}?", "name" to p.name), tr("Confirm both phones show the same code.")) }
             }
             Proto.T.PAIR_CONFIRM -> pairing?.takeIf { it.ws === ws && it.code.isNotEmpty() }?.let { it.confirmed = true; finishPair() }
             Proto.T.PAIR_CANCEL -> { if (pairing?.ws === ws) { pairing = null; pairFailed(ws); core.changed() }; ws.close() }
@@ -428,6 +429,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         for (id in inFiles.keys.toList()) inFailed(id)
         outFiles.clear()
         PeerScreen.stopAll(this)
+        core.flickIn.onClosed()
         hosting()
         core.changed()
     }
@@ -505,6 +507,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             "tv.state" -> { tvInput = m.optBoolean("input", true); core.changed() }
             "clip" -> clipIn(m)
             "notif" -> notifIn(m)
+            "flick" -> core.flickIn.onMessage("flick", m)
             "f.offer" -> work.execute { inOffer(m) }
             "f.accept" -> outAccepted(m.optString("id"))
             "f.pull" -> Unit
@@ -585,7 +588,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     // the one receiving. Into Download/TwinDesk.
 
     class OutFile(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String)
-    class InFile(val id: String, val name: String, val size: Long, val batch: String, val uri: Uri, val out: OutputStream) { @Volatile var got = 0L }
+    class InFile(val id: String, val name: String, val size: Long, val batch: String, val uri: Uri?, val out: OutputStream, val file: File? = null) { @Volatile var got = 0L }
     class Batch(val id: String, val count: Int, val bytes: Long, val up: Boolean, val name: String) {
         var done = 0; var ok = true; var moved = 0L; var last = 0L
         val key = (id.hashCode() and 0x7fff) or (if (up) 0x8000 else 0)
@@ -597,9 +600,8 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     val busyLine: String? get() = batches.values.firstOrNull()?.let { b -> if (b.up) tr("Sending {file} · {pct}%", "file" to b.name, "pct" to Files.pct(b.moved, b.bytes)) else tr("Receiving {file} · {pct}%", "file" to b.name, "pct" to Files.pct(b.moved, b.bytes)) }
 
     // Send these to the other phone. rel: folders kept (its Files).
-    fun sendFiles(items: List<Files.Item>): Boolean {
+    fun sendFiles(items: List<Files.Item>, batch: String = UUID.randomUUID().toString()): Boolean {
         if (!connected || items.isEmpty()) return false
-        val batch = UUID.randomUUID().toString()
         val bytes = items.sumOf { it.size.coerceAtLeast(0) }
         batches[batch] = Batch(batch, items.size, bytes, true, if (items.size == 1) items[0].name else Files.plural(items.size, "item"))
         items.forEachIndexed { i, it ->
@@ -663,17 +665,23 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::clean)
         if (rel.isEmpty()) { send(msg("f.cancel", "id" to id)); return }
         val batchId = m.optString("batch").ifEmpty { id }
+        if (batchId.startsWith(FLICK) && !core.flickIn.here) { send(msg("f.cancel", "id" to id)); return } // Flick › Settings
         val b = batches.getOrPut(batchId) { Batch(batchId, m.optInt("count", 1).coerceIn(1, 100_000), m.optLong("bytes", size), false, if (m.optInt("count", 1) == 1) rel.last() else Files.plural(m.optInt("count", 1), "item")) }
         try {
             val name = rel.last()
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, Files.mimeOf(name))
-                put(MediaStore.Downloads.RELATIVE_PATH, (listOf("Download", "TwinDesk") + rel.dropLast(1)).joinToString("/") + "/")
-                put(MediaStore.Downloads.IS_PENDING, 1)
+            val f = SaveTo.dir(store)?.let { dir ->
+                val to = SaveTo.free(File(dir, rel.joinToString("/")))
+                InFile(id, name, size, batchId, null, to.outputStream(), to)
+            } ?: run {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, Files.mimeOf(name))
+                    put(MediaStore.Downloads.RELATIVE_PATH, (listOf(SaveTo.downloads(store)) + rel.dropLast(1)).joinToString("/") + "/")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no space")
+                InFile(id, name, size, batchId, uri, ctx.contentResolver.openOutputStream(uri)!!)
             }
-            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no space")
-            val f = InFile(id, name, size, batchId, uri, ctx.contentResolver.openOutputStream(uri)!!)
             inFiles[id] = f
             send(msg("f.accept", "id" to id))
             if (role == "guest") xfer.execute { get(f) }
@@ -715,15 +723,17 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun inFinish(f: InFile) {
         if (inFiles.remove(f.id) == null) return
         runCatching { f.out.close() }
-        ctx.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        f.uri?.let { ctx.contentResolver.update(it, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
         send(msg("f.done", "id" to f.id, "ok" to true))
-        finished(f.batch, true, f.uri to Files.mimeOf(f.name))
+        if (f.file != null) SaveTo.seen(ctx, f.file) { u -> finished(f.batch, true, u?.let { it to Files.mimeOf(f.name) }) }
+        else finished(f.batch, true, f.uri!! to Files.mimeOf(f.name))
     }
 
     private fun inFailed(id: String) {
         val f = inFiles.remove(id) ?: return
         runCatching { f.out.close() }
-        runCatching { ctx.contentResolver.delete(f.uri, null, null) }
+        f.uri?.let { runCatching { ctx.contentResolver.delete(it, null, null) } }
+        f.file?.delete()
         finished(f.batch, false, null)
     }
 
@@ -749,7 +759,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (b.up) Notify.files(ctx, b.key, if (b.ok) tr("Sent {file}", "file" to b.name) else tr("Not everything arrived"), tr("On {name}", "name" to peerName), null, null, up = true)
         else {
             val open = b.only?.let { Notify.viewIntent(it.first, it.second) } ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            Notify.files(ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to b.name, "from" to peerName) else tr("Some files didn’t arrive from {from}", "from" to peerName), if (b.ok) tr("In Downloads › TwinDesk. Tap to open.") else tr("{what} is incomplete", "what" to b.name), null, open)
+            Notify.files(ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to b.name, "from" to peerName) else tr("Some files didn’t arrive from {from}", "from" to peerName), if (b.ok) SaveTo.line(store) else tr("{what} is incomplete", "what" to b.name), null, open)
         }
         core.changed()
     }
@@ -785,7 +795,12 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         send(r.put("t", "r").put("qid", id))
     }
 
+    // What this phone lets another phone use (Messages, Photos, File access): on unless switched off.
+    fun shares(what: String) = store.flag("peer.share.$what", true)
+    fun setShares(what: String, v: Boolean) { store.setFlag("peer.share.$what", v); core.changed() }
+
     private fun need(what: String): JSONObject? {
+        if (!shares(what)) return JSONObject().put("error", "off")
         val p = core.hub.perm(what)
         if (p == "ok" || p == "partial") return null
         return JSONObject().put("error", "perm").put("perm", p)
@@ -806,9 +821,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         "sms.part" -> need("messages") ?: JSONObject().put("data", messages.part(m.str("id", 40)))
         "sms.send" -> need("messages") ?: smsSend(m)
         "media.list" -> need("media") ?: media.list(m).let { JSONObject().put("items", it.optJSONArray("items")).put("more", it.optBoolean("more")).put("next", it.optString("next")) }
-        "media.thumb" -> JSONObject().put("data", thumb(m.str("id", 40)))
-        "media.view" -> JSONObject().put("data", media.view(m.str("id", 40)))
-        "media.save" -> {
+        "media.thumb" -> need("media") ?: JSONObject().put("data", thumb(m.str("id", 40)))
+        "media.view" -> need("media") ?: JSONObject().put("data", media.view(m.str("id", 40)))
+        "media.save" -> if (need("media") != null) need("media")!! else {
             val ids = m.optJSONArray("ids") ?: JSONArray()
             val uris = (0 until ids.length()).mapNotNull { mediaUri(ids.optString(it)) }.take(500)
             if (uris.isNotEmpty()) sendFiles(core.files.describe(uris))

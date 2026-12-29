@@ -10,6 +10,7 @@ const ICONS = {
   search: 'M8.5 3.5a5 5 0 1 1 0 10a5 5 0 1 1 0-10z M12.2 12.2 16.5 16.5', // Search (shared/ui-search.js)
   deck: 'M3 3h6v6H3z M11 3h6v6h-6z M3 11h6v6H3z M11 11h6v6h-6z', // the Deck (shared/ui-deck.js)
   overview: 'M3 9.5 10 4l7 5.5V17H3z M8 17v-4h4v4',
+  explore: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z M12.8 7.2 11.2 11.2 7.2 12.8 8.8 8.8z', // Explore (shared/ui-explore.js)
   display: 'M3 4h14v9H3z M7 17h6 M10 13v4',
   receive: 'M3 4h14v9H3z M7 17h6 M10 13v4 M10 6v4.5 M7.8 8.5 10 10.7l2.2-2.2',
   cursor: 'M5 3l10 6-4.5 1.2L8.5 15z',
@@ -21,7 +22,7 @@ const ICONS = {
   terminal: 'M3 4h14v12H3z M6 8l2.5 2L6 12 M10 12h4',
   audio: 'M4 8h3l4-3v10l-4-3H4z M14 7.5c1 .8 1 4.2 0 5 M16 5.5c2.2 1.8 2.2 7.2 0 9',
   apps: 'M4 4h5v5H4z M11 4h5v5h-5z M4 11h5v5H4z M11 11h5v5h-5z',
-  general: 'M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M10 2.5v2 M10 15.5v2 M2.5 10h2 M15.5 10h2 M4.7 4.7l1.4 1.4 M13.9 13.9l1.4 1.4 M4.7 15.3l1.4-1.4 M13.9 6.1l1.4-1.4',
+  general: 'M16.02 8.14 L18.04 8.37 L18.04 11.63 L16.02 11.86 L15.57 12.94 L16.83 14.53 L14.53 16.83 L12.94 15.57 L11.86 16.02 L11.63 18.04 L8.37 18.04 L8.14 16.02 L7.06 15.57 L5.47 16.83 L3.17 14.53 L4.43 12.94 L3.98 11.86 L1.96 11.63 L1.96 8.37 L3.98 8.14 L4.43 7.06 L3.17 5.47 L5.47 3.17 L7.06 4.43 L8.14 3.98 L8.37 1.96 L11.63 1.96 L11.86 3.98 L12.94 4.43 L14.53 3.17 L16.83 5.47 L15.57 7.06Z M12.5 10a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z',
   about: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z M10 9v5 M10 6.2v.1',
   bell: 'M5.5 13.5V9a4.5 4.5 0 0 1 9 0v4.5l1.5 1.5h-12z M8.5 16.5a1.5 1.5 0 0 0 3 0',
   pin: 'M10 4v8 M6 8h8 M4 16h12',
@@ -33,7 +34,10 @@ const ICONS = {
   photo: 'M3 4.5h14v11H3z M3 13l4-4 3.5 3.5 2-2L17 14.5 M12.5 7.5h.1',
   doc: 'M5 2.5h6.5L15 6v11.5H5z M11.5 2.5V6H15',
   folder: 'M2.5 5h5.5l1.5 2h8v9.5h-15z',
+  pad: 'M6 6.5h8a4 4 0 0 1 3.9 3.3l.7 3.9a2 2 0 0 1-3.5 1.6L13 13H7l-2.1 2.3a2 2 0 0 1-3.5-1.6l.7-3.9A4 4 0 0 1 6 6.5z M6.3 8.7v2.6 M5 10h2.6 M12.4 10.9v.1 M14.4 9v.1', // a gamepad: Controller
   camera: 'M2.5 6h10v8h-10z M12.5 8.5l5-2.5v8l-5-2.5', // a video camera: Camera
+  flick: 'M8.5 4h8v12h-8z M2.5 7h3.5 M1.5 10h4.5 M2.5 13h3.5',
+  shelf: 'M3 11l2-6.5h10L17 11v5H3z M3 11h4l1 2h4l1-2h4',
   rezume: 'M2 4.5h8v6H2z M1 12.5h10 M13.5 6.5h4.5v10h-4.5z M15.2 14.5h1.1 M3.5 16h6 M8 14.4l1.6 1.6L8 17.6', // a computer and a phone, something going across: ReZume
   remote: 'M7 2.5h6v15H7z M10 5.2v.1 M8.6 8.5h2.8 M8.6 11h2.8 M8.6 13.5h2.8', // a remote control: Remote
   globe: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z M2.5 10h15 M10 2.5c-2.2 2.3-2.2 12.7 0 15 M10 2.5c2.2 2.3 2.2 12.7 0 15', // Sharing
@@ -239,11 +243,11 @@ const UI = {
   // Playback of shared screens (both directions, the same on both computers via pair.sync):
   // one row used by Share and Receive. Returns the row with .render(state).
   paceRow() {
-    const seg = UI.segmented([
-      { value: 'fast', label: I18n.t('Fastest') },
-      { value: 'smooth', label: I18n.t('Smooth') },
-      { value: 'steady', label: I18n.t('Steady') },
-    ], (v) => UI.api.setSharingOpts({ pace: v }));
+    const seg = UI.pictures([
+      { value: 'fast', pic: 'pace-fast', label: I18n.t('Fastest') },
+      { value: 'smooth', pic: 'pace-smooth', label: I18n.t('Smooth') },
+      { value: 'steady', pic: 'pace-steady', label: I18n.t('Steady') },
+    ], (v) => UI.api.setSharingOpts({ pace: v }), I18n.t('Playback'));
     const row = UI.row(I18n.t('Playback'), '', [seg]);
     row.render = (s) => {
       const pace = (s.sharing && s.sharing.pace) || 'fast';
@@ -314,7 +318,8 @@ const UI = {
       if (e.closest('[data-literal]')) continue;
       const q = UI.namedHere && UI.namedHere(e) ? p : sp; // this device, the other device; Connection keeps names
       const filled = e.dataset.peer.replace(/\{(\w+)\}/g, (m, k) => (k in q ? q[k] : k === 'me' ? I18n.t('this computer') : m)); // nothing connected yet: no names
-      e.textContent = q === sp && UI.sideText ? UI.sideText(filled, sp) : filled;
+      const txt = q === sp && UI.sideText ? UI.sideText(filled, sp) : filled;
+      e.textContent = e.parentElement && e.parentElement.tagName === 'H1' ? txt.charAt(0).toUpperCase() + txt.slice(1) : txt; // a page title: a capital first
     }
     return p;
   },
@@ -327,7 +332,7 @@ const UI = {
   osClass: (os) => (os === 'mac' ? 'mac' : os === 'tv' ? 'tv' : os === 'android' || os === 'ios' ? 'phone' : 'pc'),
   // An app's icon in a grid: its own, else (none, or it doesn't load) TwinDesk's, light or dark as the appearance.
   appIcon(src) {
-    const fallback = matchMedia('(prefers-color-scheme: dark)').matches ? 'assets/sidebar-icon@2x.png' : 'assets/sidebar-icon-light@2x.png';
+    const fallback = 'assets/sidebar-icon@2x.png';
     const img = UI.el('img', { src: src || fallback, alt: '' });
     img.onerror = () => { img.onerror = null; img.src = fallback; };
     return img;
@@ -346,6 +351,7 @@ const UI = {
     const fill = (value) => literal ? value || '' : UI.fill(value);
     const n = UI.el('div', { class: `note ${kind}`, text: fill(text) });
     if (literal) n.dataset.literal = '';
+    n.hidden = !text; // an empty one is only a coloured line: hidden until set() gives it text
     n.set = (t) => { const v = fill(t || ''); if (n.textContent !== v) n.textContent = v; n.hidden = !t; }; // the same text: left alone (no repaint)
     return n;
   },
@@ -442,8 +448,10 @@ const UI = {
     const s = Math.round((Date.now() - ts) / 1000);
     if (s < 10) return I18n.t('just now');
     if (s < 60) return I18n.t('{count} s ago', { count: s });
-    if (s < 3600) return I18n.t('{count} min ago', { count: Math.round(s / 60) });
-    if (s < 86400) return I18n.t('{count} h ago', { count: Math.round(s / 3600) });
+    const m = Math.round(s / 60);
+    if (m < 60) return I18n.t('{count} min ago', { count: m });
+    const h = Math.round(s / 3600);
+    if (h < 24) return I18n.t('{count} h ago', { count: h });
     return new Date(ts).toLocaleDateString(I18n.locale);
   },
 

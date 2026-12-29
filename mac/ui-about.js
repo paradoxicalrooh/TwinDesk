@@ -10,7 +10,7 @@ UI.tab({
   color: 'linear-gradient(#64d2ff, #0a84ff)',
   desc: '',
   bottom: true,
-  badge: (s) => (s.updates && s.updates.available ? '1' : ''),
+  badge: (s) => (s.updates && s.updates.available && s.updates.remind !== false ? '1' : ''),
   build(body) {
     const { el, api } = UI;
     const t = (...args) => I18n.t(...args);
@@ -37,6 +37,7 @@ UI.tab({
       nameEl,
       verEl,
       el('div', { class: 'about-tag', text: t('All your computers and phones as one desk') }),
+      el('div', { class: 'about-tag', text: t('by inukaasith') }),
     ]);
 
     // Updates: new releases of TwinDesk on GitHub.
@@ -66,7 +67,7 @@ UI.tab({
         instRow,
       ], { cls: 'keep-on' }),
       UI.card(t('Made by'), [
-        UI.row('Inuka Asith', 'inukaasith.vercel.app', [link(t('Portfolio'), 'portfolio')]),
+        UI.row('Inuka Asith', 'inukaasith.com', [link(t('Portfolio'), 'portfolio')]),
         UI.row(t('Source code'), 'github.com/InukaAsith/TwinDesk', [link('GitHub', 'github')]),
         UI.row(t('All releases'), t('Downloads for macOS, Windows and Linux'), [link(t('Releases'), 'releases')]),
         UI.row(t('Log files'), t('What TwinDesk did and any crash, to attach to a bug report'), [link(t('Open log folder'), 'logs')]),

@@ -11,14 +11,14 @@ final class I18n: ObservableObject {
 
     // What General offers: code, the name in its own language, its flag.
     static let languages: [(code: String, name: String, flag: String)] = [
-        ("en", "English", "🇬🇧"), ("zh-CN", "简体中文", "🇨🇳"), ("ru", "Русский", "🇷🇺"),
-        ("tr", "Türkçe", "🇹🇷"), ("pt-BR", "Português (Brasil)", "🇧🇷"), ("de", "Deutsch", "🇩🇪"), ("es", "Español", "🇪🇸"), ("he", "עברית", "🇮🇱"),
+        ("en", "English", "🇬🇧"), ("zh-CN", "简体中文", "🇨🇳"), ("zh-TW", "繁體中文", ""), ("ru", "Русский", "🇷🇺"),
+        ("tr", "Türkçe", "🇹🇷"), ("pt-BR", "Português (Brasil)", "🇧🇷"), ("de", "Deutsch", "🇩🇪"), ("es", "Español", "🇪🇸"), ("he", "עברית", "🇮🇱"), ("pl", "Polski", "🇵🇱"), ("pa", "ਪੰਜਾਬੀ", "🇮🇳"), ("it", "Italiano", "🇮🇹"), ("uk", "Українська", "🇺🇦"), ("si", "සිංහල", "🇱🇰"), ("id", "Bahasa Indonesia", "🇮🇩"), ("fr", "Français", "🇫🇷"), ("ar", "العربية", "🇪🇬"), ("fa", "فارسی", "🇮🇷"), ("ko", "한국어", "🇰🇷"),
     ]
     private static let key = "language"
 
     // RootView redraws everything with .id(lang) when it changes.
     @Published private(set) var lang = "en"
-    var isRtl: Bool { lang == "he" }
+    var isRtl: Bool { lang == "he" || lang == "ar" || lang == "fa" }
     // The saved choice; "" follows the iPhone's language.
     private(set) var choice = ""
     private var messages: [String: String] = [:]
@@ -39,18 +39,29 @@ final class I18n: ObservableObject {
 
     static func known(_ code: String) -> Bool { languages.contains { $0.code == code } }
 
-    // As on the desktop and Android: Simplified Chinese (not Traditional), Russian, Turkish, and any
-    // Portuguese (Brazil, Portugal…) as Brazilian Portuguese; the rest English.
+    // As on the desktop and Android: an explicit Chinese script takes priority over the region.
     static func resolve(_ pref: String, preferred: [String] = Locale.preferredLanguages) -> String {
         if known(pref) { return pref }
-        guard let first = preferred.first?.lowercased() else { return "en" }
-        if first.hasPrefix("zh") { return first.contains("hant") || first.hasSuffix("-tw") || first.hasSuffix("-hk") || first.hasSuffix("-mo") ? "en" : "zh-CN" }
-        if first.hasPrefix("ru") { return "ru" }
-        if first.hasPrefix("tr") { return "tr" }
-        if first.hasPrefix("pt") { return "pt-BR" }
-        if first.hasPrefix("de") { return "de" }
-        if first.hasPrefix("es") { return "es" }
-        if first.hasPrefix("he") || first.hasPrefix("iw") { return "he" }
+        guard let first = preferred.first?.replacingOccurrences(of: "_", with: "-").lowercased() else { return "en" }
+        // The whole first subtag, as Android and the desktop match it: Arpitan (frp) isn't French,
+        // Ingush (inh) isn't Indonesian and Zhuang (zha) isn't Chinese.
+        let parts = first.split(separator: "-")
+        switch parts.first {
+        case "zh":
+            let traditional = parts.contains("hant") || (!parts.contains("hans") && (parts.contains("tw") || parts.contains("hk") || parts.contains("mo")))
+            return traditional ? "zh-TW" : "zh-CN"
+        case "ru", "tr", "de", "es", "pl", "it", "uk", "si", "fr", "ar", "fa", "ko":
+            return String(parts.first!)
+        case "pt": return "pt-BR" // every Portuguese locale reads Brazilian Portuguese better than English
+        case "he", "iw": return "he"
+        case "id", "in": return "id"
+        default: break
+        }
+        // The Punjabi catalog is Gurmukhi: only pa with a Gurmukhi script, or no script outside Pakistan, picks it on its own.
+        if parts.first == "pa" {
+            let script = parts.count > 1 && parts[1].count == 4 ? parts[1] : nil
+            if script == "guru" || (script == nil && !parts.contains("pk")) { return "pa" }
+        }
         return "en"
     }
 

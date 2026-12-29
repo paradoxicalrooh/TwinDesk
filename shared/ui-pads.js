@@ -1,5 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Camera & Controller › Controller (shared/pad-share.js), one-to-one and Multi-device.
+// the Controller page (shared/pad-share.js), one-to-one and Multi-device.
 //   Receive (first): the controllers other computers share with this one; the one picked plays here as an Xbox 360
 //   or DualShock 4 controller (Windows: the ViGEmBus driver, Install puts it in; Linux: uinput). A Mac can't
 //   receive one: it says so.
@@ -54,7 +54,7 @@
     const fromSel = UI.select([], (v) => UI.api.setPads({ from: v }));
     fromSel.el.setAttribute('aria-label', t('Controller to receive'));
     const fromRow = UI.row(t('Controller to receive'), t('Only one controller plays here at a time'), [fromSel.el]);
-    const kindSel = UI.select([{ value: 'xbox', label: 'Xbox 360' }, { value: 'ds4', label: 'DualShock 4' }], (v) => UI.api.setPads({ kind: v }));
+    const kindSel = UI.pictures([{ value: 'xbox', pic: 'pad-xbox', label: 'Xbox 360' }, { value: 'ds4', pic: 'pad-ds4', label: 'DualShock 4' }], (v) => UI.api.setPads({ kind: v }), t('Shows up as'));
     const kindRow = UI.row(t('Shows up as'), '', [kindSel.el]);
     const installBtn = UI.button(plat === 'win' ? t('Install driver') : t('Set up'), () => UI.api.setPads({ install: true }));
     const driverRow = UI.row(t('Virtual controller'), '', [installBtn]);
@@ -140,7 +140,7 @@
       update(s) {
         last = s;
         // Computers only: with a phone, an iPhone or iPad (or a TV) in session or picked in the sidebar, the
-        // Controller tab is gone.
+        // Controller page is hidden.
         const phone = phoneShown(s);
         sendCard.hidden = recvCard.hidden = !s.pads || phone;
         if (s.pads && !phone) paint(s);
@@ -148,4 +148,25 @@
       },
     };
   };
+
+  UI.tab({
+    id: 'controller',
+    group: 'More',
+    order: 76,
+    title: t('Controller'),
+    icon: 'pad',
+    color: 'linear-gradient(#bf5af2, #8944ab)',
+    desc: t('A controller shared between computers.'),
+    for: ['computer'],
+    hidden: (s) => !s.pads,
+    master: {
+      get: (s) => !!(s.pads && s.pads.on),
+      set: (v) => UI.api.setPads && UI.api.setPads({ on: v }),
+    },
+    build(body) {
+      const p = UI.padCard();
+      body.append(...p.cards);
+      return (s) => p.update(s);
+    },
+  });
 })();

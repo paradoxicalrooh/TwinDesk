@@ -47,7 +47,7 @@
         rec {
           twindesk = pkgs.stdenv.mkDerivation rec {
             pname = "twindesk";
-            version = "3.3.4";
+            version = "3.6.5";
 
             src = self;
 
@@ -64,6 +64,7 @@
               pkgs.libxext
               pkgs.libxrandr
               pkgs.libxfixes
+              pkgs.gtk3
               tdfast
             ];
 
@@ -119,6 +120,11 @@
               # Camera > Virtual camera's writer (linux/vcam.js); without it the switch says "Not in this build"
               $CC -O2 -Wall -Wextra -std=gnu11 linux-helper/vcam/vcam.c               -o linux-helper/bin/twindesk-vcam
 
+              # Flick's animation on Wayland (linux/flick-layer.js); it opens gtk-layer-shell by name, so where that is goes in
+              $CC -O2 -Wall -Wextra -std=gnu11 linux-helper/flick/flick.c linux-helper/src/json.c \
+                -o linux-helper/bin/twindesk-flick $(pkg-config --cflags --libs gtk+-wayland-3.0 wayland-client) -lm -ldl \
+                '-DLAYER_LIB="${pkgs.gtk-layer-shell}/lib/libgtk-layer-shell.so.0"'
+
               runHook postBuild
             '';
 
@@ -158,6 +164,7 @@
               cp linux-helper/bin/twindesk-wifiap "$share/linux-helper/bin/"
               cp linux-helper/bin/twindesk-pad "$share/linux-helper/bin/"
               cp linux-helper/bin/twindesk-vcam "$share/linux-helper/bin/"
+              cp linux-helper/bin/twindesk-flick "$share/linux-helper/bin/"
               cp linux-helper/bin/twindesk-wifiap "$out/libexec/twindesk-wifiap"
 
               # Install twindesk-connector helper and polkit policy for Extend virtual display
@@ -197,6 +204,7 @@ EOF
               if [ -f mac/vendor/scrcpy-server ]; then
                 cp mac/vendor/scrcpy-server "$share/linux/vendor/scrcpy-server"
                 cp mac/vendor/twindesk-relay.jar "$share/linux/vendor/twindesk-relay.jar"
+                cp mac/vendor/twindesk-callsound.jar "$share/linux/vendor/twindesk-callsound.jar"
               fi
 
               # Unpack ws dependency into node_modules
@@ -215,6 +223,7 @@ Type=Application
 StartupWMClass=twindesk
 Categories=Utility;
 Keywords=KVM;mouse;keyboard;clipboard;screen;share;
+MimeType=x-scheme-handler/sms;x-scheme-handler/tel;
 EOF
 
               # Electron wrapper
@@ -318,7 +327,7 @@ EOF
               openFirewall = mkOption {
                 type = types.bool;
                 default = true;
-                description = "Whether to open required firewall ports (TCP 47800, UDP 47801, and UDP 5353 for mDNS).";
+                description = "Whether to open required firewall ports (TCP 47800, TCP 47802 for Share by QR code, UDP 47801, and UDP 5353 for mDNS).";
               };
 
               uinput = mkOption {
@@ -389,7 +398,7 @@ EOF
               security.polkit.enable = mkDefault true;
 
               # Open ports for TwinDesk communication and discovery
-              networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ 47800 ];
+              networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ 47800 47802 ];
               networking.firewall.allowedUDPPorts = mkIf cfg.openFirewall [ 47801 5353 ];
 
               # Wayland input emulation

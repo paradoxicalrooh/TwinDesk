@@ -38,6 +38,7 @@
 enum { K_MOUSE = 1, K_PAD = 2, K_KBD = 4 };
 typedef struct {
   int fd, kind, grabbed;
+  unsigned long lockLeds; // supported keyboard indicators, when writable
   char path[300];
   int absX, absY, touching, hasLast; // touchpad: single-finger motion
   double lastX, lastY, scaleX, scaleY;
@@ -52,7 +53,7 @@ typedef struct {
 
 static In ins[MAX_IN];
 static int nin;
-static int uabs = -1, urel = -1;
+static int uabsfd = -1, urel = -1;
 static double lastScan;
 
 // config (kvmConfig), as capture.c
@@ -104,9 +105,8 @@ static int parse_side_list(const char *list, int fallback, int *out) {
 // over by then, a push meant to cross goes on.
 static double dwellMs = 150;
 static int dwelt(double resistance, double since, double now) { return resistance <= 0 || now - since >= dwellMs; }
-// Cooldown and arrival guard, as in capture.c.
-#define GUARD_MS 500
-static double cooldownMs = 250, lastCross;
+// Arrival-edge cooldown and guard, as in capture.c.
+static double cooldownMs = 250, guardMs = 500, guardPx = 8, lastCross;
 static int arrivalSide = SIDE_NONE;
 static double arrivalAt, arrivalInward;
 static double edgeZ[MAX_ZONES][3], retZ[MAX_ZONES][3]; // zones, as in capture.c
@@ -254,6 +254,23 @@ static void scan(void) {
     if (!kind) { if (seen) reject(path, st.st_rdev); close(fd); continue; }
     In *in = &ins[nin++];
     memset(in, 0, sizeof *in);
+    // Only reopen keyboards with lock lights for writing. Read-only input still works.
+    if ((kind & K_KBD) && test_bit(ev, EV_LED)) {
+      unsigned long leds = 0;
+      const unsigned long locks = (1UL << LED_NUML) | (1UL << LED_CAPSL) | (1UL << LED_SCROLLL);
+      if (ioctl(fd, EVIOCGBIT(EV_LED, sizeof leds), &leds) >= 0 && (leds & locks)) {
+        char node[64];
+        snprintf(node, sizeof node, "/proc/self/fd/%d", fd);
+        int rw = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (rw >= 0) {
+          close(fd);
+          fd = rw;
+          in->lockLeds = leds & locks;
+        } else {
+          fprintf(stderr, "input: %s cannot restore lock LEDs: %s\n", path, strerror(errno));
+        }
+      }
+    }
     in->fd = fd;
     in->kind = kind;
     snprintf(in->path, sizeof in->path, "%s", path);
@@ -265,17 +282,47 @@ static void scan(void) {
       struct input_absinfo sl;
       if (!ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &sl)) in->slot = sl.value; // a pad says the slot only when it changes
     }
-    if (capturing) { ioctl(fd, EVIOCGRAB, 1); in->grabbed = 1; }
+    if (capturing) in->grabbed = ioctl(fd, EVIOCGRAB, 1) == 0;
     fprintf(stderr, "input: %s (%s%s%s)\n", name, kind & K_MOUSE ? "mouse " : "", kind & K_PAD ? "touchpad " : "", kind & K_KBD ? "keyboard" : "");
   }
   closedir(d);
 }
 
+static void restore_lights(const In *in, unsigned long saved) {
+  unsigned long now = 0;
+  if (ioctl(in->fd, EVIOCGLED(sizeof now), &now) < 0) return;
+  const unsigned long changed = (now ^ saved) & in->lockLeds;
+  if (!changed) return;
+  struct input_event batch[LED_CNT + 1] = { 0 };
+  int n = 0;
+  for (int code = 0; code < LED_CNT; ++code) {
+    if (!(changed & (1UL << code))) continue;
+    batch[n++] = (struct input_event){ .type = EV_LED, .code = code, .value = (saved >> code) & 1 };
+  }
+  batch[n++] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+  ssize_t size = n * sizeof *batch, written;
+  do { written = write(in->fd, batch, size); } while (written < 0 && errno == EINTR);
+  if (written != size) fprintf(stderr, "input: %s restoring lock LEDs: %s\n", in->path,
+                               written < 0 ? strerror(errno) : "short write");
+}
+
 static void grab_all(int on) {
+  // EVIOCGRAB release can reapply the console's LEDs to *all* keyboards even though
+  // Wayland's locks haven't changed. Snapshot before the first release, repair after
+  // the last. Never inject lock key presses or hold up ungrabbing on a failed read.
+  unsigned long saved[MAX_IN] = { 0 };
+  int valid[MAX_IN] = { 0 };
+  if (!on) {
+    for (int i = 0; i < nin; ++i) {
+      if (ins[i].grabbed && ins[i].lockLeds)
+        valid[i] = ioctl(ins[i].fd, EVIOCGLED(sizeof saved[i]), &saved[i]) >= 0;
+    }
+  }
   for (int i = 0; i < nin; i++) {
     if (ins[i].grabbed == on) continue;
     if (ioctl(ins[i].fd, EVIOCGRAB, on ? 1 : 0) == 0 || !on) ins[i].grabbed = on;
   }
+  if (!on) for (int i = 0; i < nin; ++i) if (valid[i]) restore_lights(&ins[i], saved[i]);
 }
 
 // ---- injection ----
@@ -283,9 +330,9 @@ static void grab_all(int on) {
 static void abs_in(double x, double y, int bx, int by, int bw, int bh) {
   int ax = (int)lround((x - bx) * ABS_MAXV / (bw > 1 ? bw - 1 : 1));
   int ay = (int)lround((y - by) * ABS_MAXV / (bh > 1 ? bh - 1 : 1));
-  uemit(uabs, EV_ABS, ABS_X, ax < 0 ? 0 : ax > ABS_MAXV ? ABS_MAXV : ax);
-  uemit(uabs, EV_ABS, ABS_Y, ay < 0 ? 0 : ay > ABS_MAXV ? ABS_MAXV : ay);
-  usyn(uabs);
+  uemit(uabsfd, EV_ABS, ABS_X, ax < 0 ? 0 : ax > ABS_MAXV ? ABS_MAXV : ax);
+  uemit(uabsfd, EV_ABS, ABS_Y, ay < 0 ? 0 : ay > ABS_MAXV ? ABS_MAXV : ay);
+  usyn(uabsfd);
 }
 
 // Where an absolute pointer's 0..65535 lands. Most compositors spread it over all the monitors (the
@@ -355,12 +402,20 @@ void wl_arrived(int s) {
 // 0 while a crossing through `s` has to wait (cooldown, arrival guard).
 static int may_cross(int s, double outward) {
   double now = now_ms();
-  if (now - lastCross < cooldownMs) return 0;
-  if (arrivalSide != SIDE_NONE && arrivalSide == s) {
-    if (outward < 0) arrivalInward -= outward;
-    if (now - arrivalAt < GUARD_MS && arrivalInward < 8) return 0;
-    arrivalSide = SIDE_NONE;
+  if (arrivalSide == SIDE_NONE) return 1;
+  if (arrivalSide != s) {
+    if (outward > 0) { arrivalSide = SIDE_NONE; arrivalInward = 0; }
+    return 1;
   }
+  if (outward < 0) arrivalInward -= outward;
+  if (outward > 0) {
+    if (cooldownMs > 0 && now - arrivalAt < cooldownMs) return 0;
+    if (guardMs > 0 && arrivalInward < guardPx && now - arrivalAt < guardMs) return 0;
+    arrivalSide = SIDE_NONE;
+    arrivalInward = 0;
+    return 1;
+  }
+  if (guardMs > 0 && arrivalInward < guardPx && now - arrivalAt < guardMs) return 0;
   return 1;
 }
 
@@ -545,6 +600,8 @@ void wl_config(const JObj *c) {
   nEdgeSides = parse_side_list(jstr(c, "sideList", NULL), side, edgeSides);
   resistancePx = jnum(c, "resistancePx", 120);
   cooldownMs = jnum(c, "cooldownMs", 250);
+  guardMs = jnum(c, "arrivalGuardMs", 500);
+  guardPx = jnum(c, "arrivalGuardPx", 8);
   dwellMs = jnum(c, "dwellMs", 150);
   nEdgeZ = zones_parse(jstr(c, "zones", NULL), edgeZ, MAX_ZONES);
   const char *hk = jstr(c, "hotkey", "AltRight");
@@ -744,6 +801,23 @@ static double velocity(double dist, double tMs) {
   return span > 0 ? sum / span : dist / 8; // the first after a pause: as slow as a frame (8 ms) of it
 }
 
+// Hyprland tells where the pointer really is (hypr.c): the one we follow set right as it moves, at most
+// every 100 ms. A touchpad's acceleration isn't a mouse's, and ours ran away from it (#730). A few
+// pixels apart is rounding: ours stays, as it is the one that reaches the edge exactly.
+static void hypr_sync(void) {
+  static double at;
+  double now = now_ms(), x, y;
+  int cx, cy;
+  if (now - at < 100) return;
+  at = now;
+  if (!hypr_cursor(&x, &y)) return;
+  screens_clamp((int)x, (int)y, (int)x, (int)y, &cx, &cy);
+  if (abs(cx - (int)x) > 2 || abs(cy - (int)y) > 2) return; // not in the coordinates we were given
+  if (fabs(x - px) <= 8 && fabs(y - py) <= 8) return;
+  px = x; py = y;
+  memset(pushBy, 0, sizeof pushBy);
+}
+
 static void on_motion(double rdx, double rdy, double tMs) {
   double now = now_ms();
   double f = accel(velocity(sqrt(rdx * rdx + rdy * rdy), tMs));
@@ -778,6 +852,7 @@ static void on_motion(double rdx, double rdy, double tMs) {
     memset(pushBy, 0, sizeof pushBy);
     return;
   }
+  hypr_sync();
   if (portals_any() && crossing_edge_ok()) { // through a cursor portal (portals.c)
     int pidx, pinX, pinY;
     double poff;
@@ -984,9 +1059,9 @@ static void read_in(int i) {
 // ---- loop ----
 
 int wl_init(void) {
-  uabs = make_device(1);
+  uabsfd = make_device(1);
   urel = make_device(0);
-  if (uabs < 0 || urel < 0) {
+  if (uabsfd < 0 || urel < 0) {
     fprintf(stderr, "no access to /dev/uinput (%s)\n", strerror(errno));
     return 0;
   }
@@ -1154,7 +1229,7 @@ void wl_shutdown(void) {
   if (capturing) wl_capture_stop(SIDE_NONE, 0, 0);
   wl_release_all();
   grab_all(0);
-  if (uabs >= 0) { ioctl(uabs, UI_DEV_DESTROY); close(uabs); uabs = -1; }
+  if (uabsfd >= 0) { ioctl(uabsfd, UI_DEV_DESTROY); close(uabsfd); uabsfd = -1; }
   if (urel >= 0) { ioctl(urel, UI_DEV_DESTROY); close(urel); urel = -1; }
 }
 

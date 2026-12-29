@@ -6,6 +6,7 @@
   <base href="../"><!-- multi-device: this page is mac/mesh/control.html; everything else loads from mac/ -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:">
   <title>TwinDesk</title>
+  <link rel="stylesheet" href="../shared/boot.css">
   <link rel="stylesheet" href="mesh/control.css">
   <link rel="stylesheet" href="mesh/control-pages.css">
   <link rel="stylesheet" href="../shared/phonehub.css">
@@ -14,19 +15,24 @@
   <link rel="stylesheet" href="../shared/ui-monitor-map.css">
   <link rel="stylesheet" href="../shared/ui-matrix.css">
   <link rel="stylesheet" href="../shared/ui-look.css">
+  <link rel="stylesheet" href="../shared/ui-iphone.css">
   <link rel="stylesheet" href="../shared/ui-new.css">
   <link rel="stylesheet" href="../shared/ui-shelf.css">
   <link rel="stylesheet" href="../shared/ui-debug.css">
   <link rel="stylesheet" href="../shared/ui-arrange.css">
+  <link rel="stylesheet" href="../shared/ui-home.css">
   <link rel="stylesheet" href="../shared/ui-tour.css">
   <link rel="stylesheet" href="../shared/ui-web.css">
   <link rel="stylesheet" href="../shared/ui-drop.css">
   <link rel="stylesheet" href="../shared/ui-cursor-portals.css">
   <link rel="stylesheet" href="../shared/ui-glass.css">
+  <link rel="stylesheet" href="../shared/ui-skin.css">
   <link rel="stylesheet" href="../shared/ui-sound-mix.css">
   <script src="../shared/look-early.js"></script>
+  <link rel="stylesheet" href="../shared/ui-key-presets.css">
 </head>
 <body>
+  <div id="boot" aria-hidden="true"><div class="boot-mark"></div><b>TwinDesk</b><small></small><em></em></div>
   <nav id="sidebar" aria-label="Sections" data-i18n-label="Sections">
     <div class="identity">
       <div class="app-mark" aria-hidden="true"></div>
@@ -72,6 +78,7 @@
     <div id="pages"></div>
   </main>
 
+  <script src="../shared/boot.js"></script>
   <script src="../shared/lang/en.js"></script>
   <script src="../shared/lang/pick.js"></script>
   <script src="../shared/i18n.js"></script>
@@ -81,6 +88,8 @@
   <script src="../shared/ui-kinds.js"></script>
   <script src="../shared/modules.js"></script>
   <script src="../shared/ui-look.js"></script>
+  <script src="../shared/ui-icons.js"></script>
+  <script src="../shared/ui-controls.js"></script>
   <script src="../shared/otp.js"></script>
   <script src="../shared/ui-connection-doctor.js"></script>
   <script src="mesh/ui-overview.js"></script>
@@ -91,14 +100,18 @@
   <script src="../shared/modload.js" data-src="../shared/ui-cursor-portals.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-jump.js"></script>
   <script src="../shared/modload.js" data-src="mesh/ui-cursor.js"></script>
-  <script src="../shared/ui-modmap.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/deck-icons.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/key-presets.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-key-presets.js"></script>
   <script src="../shared/modload.js" data-src="ui-keyboard.js"></script>
   <script src="../shared/ui-history.js"></script>
   <script src="../shared/clipact.js"></script>
+  <script src="../shared/ui-near.js"></script>
   <script src="../shared/ui-notifrules.js"></script>
   <script src="../shared/ui-share-lists.js"></script>
   <script src="../shared/ui-new.js"></script>
-  <script src="../shared/ui-shelf.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-shelf.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-flick.js"></script>
   <script src="../shared/ui-feed.js"></script>
   <script src="../shared/modload.js" data-src="../shared/timeline.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-timeline.js"></script>
@@ -112,7 +125,6 @@
   <script src="../shared/modload.js" data-src="../shared/ui-remote.js"></script>
   <script src="../shared/modload.js" data-src="../shared/deck-model.js"></script>
   <script src="../shared/modload.js" data-src="../shared/deck-catalog.js"></script>
-  <script src="../shared/modload.js" data-src="../shared/deck-icons.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-deck.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-ios-sign.js"></script>
   <script src="../shared/ui-rezume.js"></script>
@@ -120,6 +132,7 @@
   <script src="../shared/modload.js" data-src="ui-notifs.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-drive.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-outbox.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-qrshare.js"></script>
   <script src="../shared/modload.js" data-src="ui-files.js"></script>
   <script src="../shared/modload.js" data-src="ui-mount.js"></script>
   <script src="../shared/modload.js" data-src="ui-apps.js"></script>
@@ -129,10 +142,15 @@
   <script src="../shared/ui-device-pc.js"></script>
   <script src="../shared/ui-device-android.js"></script>
   <script src="../shared/ui-device-tv.js"></script>
+  <script src="../shared/ui-iphone.js"></script>
+  <script src="../shared/ui-android.js"></script>
   <script src="../shared/ui-device-ios.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-papps.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-apps-share.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-mirror.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-ios-screen.js"></script>
   <script src="../shared/ui-engines.js"></script>
+  <script src="../shared/navlayout.js"></script>
   <script src="../shared/ui-arrange.js"></script>
   <script src="../shared/search-index.js"></script>
   <script src="../shared/ui-search.js"></script>
@@ -155,7 +173,16 @@
   <script src="../shared/modload.js" data-src="../shared/ui-media.js"></script>
   <script src="../shared/modload.js" data-src="../shared/ui-pfiles.js"></script>
   <script src="../shared/feature-art.js"></script>
+  <script src="../shared/ui-homegrid.js"></script>
+  <script src="../shared/ui-focus.js"></script>
+  <script src="../shared/ui-live-cards.js"></script>
+  <script src="../shared/ui-carddeck.js"></script>
+  <script src="../shared/ui-home.js"></script>
+  <script src="../shared/ui-intro.js"></script>
+  <script src="../shared/ui-welcome.js"></script>
+  <script src="../shared/ui-explore.js"></script>
   <script src="../shared/pairpop.js"></script>
+  <script src="../shared/release-notes.js"></script>
   <script src="../shared/ui-updater-modal.js"></script>
   <script src="../shared/qr.js"></script>
   <script src="../shared/ui-tour.js"></script>
@@ -165,6 +192,8 @@
   <script src="../shared/modload.js" data-src="../shared/ui-drop.js"></script>
   <script src="../shared/sidebar-model.js"></script>
   <script src="../shared/ui-mesh-rest.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/plugin-rows.js" data-if="plug"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-plugins.js" data-if="plug"></script>
   <script src="mesh/ui-start.js"></script>
 </body>
 </html>

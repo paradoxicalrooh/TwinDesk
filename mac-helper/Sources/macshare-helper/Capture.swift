@@ -21,6 +21,10 @@ private let sessionTapCallback: CGEventTapCallBack = { _, type, event, _ in
   Capture.shared.handleSession(type, event)
 }
 
+private let wheelTapCallback: CGEventTapCallBack = { _, type, event, _ in
+  Capture.shared.handleWheel(type, event)
+}
+
 private func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
 // Hiding the pointer from a background process needs the window server's "SetsCursorInBackground"
@@ -56,6 +60,10 @@ final class Capture {
   static let shared = Capture()
 
   private var tap: CFMachPort?
+  private var wheelTap: CFMachPort?
+  private var wheelTracker = WheelScrollTracker()
+  private var wheelDrain = WheelMomentumDrain()
+  private var wheelDrainWork: DispatchWorkItem?
   private var sessionTap: CFMachPort?
   private var sessionTapEnabled = false
   private let ownPid = Int32(getpid())
@@ -84,6 +92,7 @@ final class Capture {
   private var dock: (motion: Int64, progress: Double)? = nil // the dock swipe in progress
   private var pinnedAt: CGPoint?            // where the pointer stays (hidden) while it is on the other computer
   private var leftAt: CGPoint?              // where it left (pinnedAt moves with our own injected pointer)
+  private var captureSide: String?          // edge we left through, for the return arrival guard when stopCapture gets no side
   private var lastCommand = 0.0
   private var deadman: Timer?
 #if MULTI
@@ -154,11 +163,11 @@ final class Capture {
   var portals: [Portal] = [] { didSet { portalPush.removeAll(); lastPortalPoint = nil } }
   private var portalPush: [String: (push: Double, at: Double, since: Double)] = [:]
   private var lastPortalPoint: (point: CGPoint, at: Double)?
-  // No new crossing within `cooldown` of the last one, either way (kvmConfig `cooldownMs`,
-  // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through only counts once the pointer
-  // moved 8 pt inward or `guardWindow` passed, so the end of a flick doesn't bounce straight back.
+  // On the edge the pointer arrived through: outbound crossing waits `cooldown` (kvmConfig
+  // `cooldownMs`). Inward motion or another edge is unaffected.
   private var cooldown = 0.25
-  private let guardWindow = 0.5
+  var guardWindow = 0.5 // kvmConfig `arrivalGuardMs`
+  var guardInwardPx = 8.0 // kvmConfig `arrivalGuardPx`
   // A push crosses once it went `resistance` outward and lasted `dwell` (kvmConfig `dwellMs`,
   // KVM_EDGE_DWELL_MS; none with no resistance): the end of a quick flick that reaches the edge
   // is over by then, a push meant to cross goes on.
@@ -198,6 +207,71 @@ final class Capture {
     CGEvent.tapEnable(tap: t, enable: true)
     log("event tap on")
     return true
+  }
+
+  // A separate wheel-only session tap keeps keyboard sharing independent and runs
+  // after HID wheel filters (e.g. LinearMouse) that may swallow HID events and post
+  // processed pixel streams plus scroll companion gestures directly to the session.
+  private func setWheelTapEnabled(_ on: Bool) {
+    if let t = wheelTap, !CFMachPortIsValid(t) { wheelTap = nil }
+    if on && wheelTap == nil {
+      let mask = (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
+        | (CGEventMask(1) << CGEventMask(wheelCompanionGestureType))
+      guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+                                      eventsOfInterest: mask, callback: wheelTapCallback, userInfo: nil) else {
+        log("wheel session tap unavailable; using HID")
+        return
+      }
+      wheelTap = t
+      CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
+    }
+    if let t = wheelTap { CGEvent.tapEnable(tap: t, enable: on) }
+  }
+
+  private func beginWheelDrain() {
+    wheelDrainWork?.cancel()
+    wheelDrain.begin(until: now() + 1.5)
+    let work = DispatchWorkItem { [weak self] in
+      guard let self = self, !(self.capturing && self.capMouse) else { return }
+      self.cancelWheelDrain()
+    }
+    wheelDrainWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+  }
+
+  private func cancelWheelDrain() {
+    wheelDrainWork?.cancel()
+    wheelDrainWork = nil
+    wheelDrain.cancel()
+    if !capturing || !capMouse { setWheelTapEnabled(false) }
+  }
+
+  func handleWheel(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+      // Not wanted now: leave it off. macOS answers every tapEnable(false) with this notice, even for a
+      // tap that is off already, so turning it off again here never ends: the main thread spins, the main
+      // tap ends up off, and the pointer stops crossing (mac-helper/dev/wheel-tap-off-test.swift).
+      if (capturing && capMouse) || wheelDrain.isActive(now: now()) { setWheelTapEnabled(true) }
+      return Unmanaged.passUnretained(event)
+    }
+    if capturing && capMouse {
+      let action = wheelAction(event, atSession: true, sessionEnabled: true,
+                               sharingMouse: true, injectedMark: injectedMark)
+      if event.type == .scrollWheel && action != .pass {
+        wheelTracker.observeSessionWheel(event, now: now())
+      }
+      if let message = action.message {
+        ev(message)
+        return nil
+      }
+      return action == .swallow ? nil : Unmanaged.passUnretained(event)
+    }
+    if wheelDrain.shouldSwallowSession(event, now: now(), injectedMark: injectedMark) {
+      if !wheelDrain.active { cancelWheelDrain() }
+      return nil
+    }
+    if !wheelDrain.active { cancelWheelDrain() }
+    return Unmanaged.passUnretained(event)
   }
 
   private func ensureSessionTap() -> Bool {
@@ -265,11 +339,12 @@ final class Capture {
 
   // MARK: capture
 
-  func startCapture(mouse: Bool, keyboard: Bool, pin: CGPoint? = nil) {
+  func startCapture(mouse: Bool, keyboard: Bool, pin: CGPoint? = nil, side: String? = nil) {
     if capturing { stopCapture(side: nil, offset: nil) }
     capturing = true
     capMouse = mouse
     capKeyboard = keyboard
+    captureSide = side
     crossingWatch = false
     lastCross = now()
     arrival = nil
@@ -288,17 +363,27 @@ final class Capture {
     deadman?.invalidate()
     deadman = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       guard let self = self, self.capturing, now() - self.lastCommand > 1.5 else { return }
-      self.stopCapture(side: nil, offset: nil)
+      self.stopCapture(side: nil, offset: nil, allowDrain: false)
       emit(["event": "captureEnded", "reason": "deadman"])
     }
+    cancelWheelDrain()
+    wheelTracker.reset()
+    setWheelTapEnabled(mouse)
     setSessionTapEnabled(keyboard)
   }
 
-  func stopCapture(side: String?, offset: Double?) {
+  func stopCapture(side: String?, offset: Double?, allowDrain: Bool = true) {
     guard capturing else { return }
     capturing = false
     crossingWatch = false
     hkPending = nil
+    let shouldDrain = allowDrain && wheelTap != nil && wheelTracker.shouldDrainOnStop(now: now())
+    wheelTracker.reset()
+    if shouldDrain {
+      beginWheelDrain()
+    } else {
+      cancelWheelDrain()
+    }
     setSessionTapEnabled(false)
     deferredKeys.removeAll()
     for action in syntheticMods.releaseAll(remoteDown: &remoteDown) {
@@ -325,7 +410,9 @@ final class Capture {
     }
     swallowUps.formUnion(remoteDown)
     remoteDown.removeAll()
-    arrived(side: side)
+    let arriveSide = side ?? captureSide
+    captureSide = nil
+    arrived(side: arriveSide)
   }
 
   func watchCrossingFlags() {
@@ -379,12 +466,16 @@ final class Capture {
 #endif
   }
 
-  var portalReturnStops: [PortalReturnStop] {
+  func portalReturnStops(for flags: CGEventFlags) -> [PortalReturnStop] {
 #if MULTI
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return [] }
-    return portalReturns.compactMap(Capture.stop)
+    return portalReturns.compactMap { portal in
+      guard portal.modifiers.allSatisfy({ allowsCrossing(required: $0, flags: flags) }) else { return nil }
+      return Capture.stop(portal)
+    }
 #else
-    guard let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal) else { return [] }
+    guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags),
+          let portal = portalReturn, returnSide != nil, let stop = Capture.stop(portal) else { return [] }
     return [stop]
 #endif
   }
@@ -411,7 +502,11 @@ final class Capture {
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   /// Any armed side counts: the way back to the driver, or an edge that leads on to another device.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
+    if dx != 0 || dy != 0 {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
+    if dragFiles, injector.heldButtons.contains(0) { FlickEdge.shared.pull(p, returnSides + portalReturns.map { $0.side }) }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { retBy.removeAll(); return }
     // Came in through a portal: the ways back are the portals' ranges only, each with its own keys.
     if !portalReturns.isEmpty {
@@ -424,7 +519,9 @@ final class Capture {
         }
         let onEdge = portalReturnContains(p, stop: stop)
         var st = retBy[key] ?? (push: 0.0, at: 0.0, since: 0.0)
-        let off = push(&st, p, dx, dy, portal.side, returnResistance, nil, edgeOverride: onEdge)
+        // Holding the portal's modifier (or continuing with the crossing modifier still held) crosses without resistance lag.
+        let effResistance = (!portal.modifiers.isEmpty || !remoteCrossingFlags.isEmpty) ? 0.0 : returnResistance
+        let off = push(&st, p, dx, dy, portal.side, effResistance, nil, edgeOverride: onEdge)
         retBy[key] = st
         if hit == nil, let off = off { hit = (i, portal.side, off, portalLocalOffset(p, stop: stop)) }
       }
@@ -436,7 +533,7 @@ final class Capture {
       Flash.shared.leave(at: p, side: portal.side)
       var out: [String: Any] = ["event": "return", "side": portal.side, "offset": portal.offset,
                                 "portal": portal.index, "portalOffset": portal.local]
-      if let d = returnDrag(at: p) { out["drag"] = d }
+      if let d = returnDrag(at: p, portal.side) { out["drag"] = d }
       let moving = WindowGrab.shared.take(keepUp: false)
       if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid }
       emit(out)
@@ -460,7 +557,7 @@ final class Capture {
     lastCross = now()
     Flash.shared.leave(at: p, side: found.side)
     var out: [String: Any] = ["event": "return", "side": found.side, "offset": found.offset]
-    if let d = returnDrag(at: p) { out["drag"] = d }
+    if let d = returnDrag(at: p, found.side) { out["drag"] = d }
     let moving = WindowGrab.shared.take(keepUp: false)
     if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid } // a grabbed window goes along
     emit(out)
@@ -489,14 +586,19 @@ final class Capture {
 
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
+    if dx != 0 || dy != 0 {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { ret.push = 0; return }
-    let portalEdge: Bool? = portalReturn == nil ? nil : (portalReturnStops.first.map { portalReturnContains(p, stop: $0) } ?? false)
-    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, returnResistance, returnZones, edgeOverride: portalEdge) else { return }
+    if let s = returnSide, dragFiles, injector.heldButtons.contains(0) { FlickEdge.shared.pull(p, [s]) }
+    let portalEdge: Bool? = portalReturn == nil ? nil : (portalReturnStops(for: flags).first.map { portalReturnContains(p, stop: $0) } ?? false)
+    let effResistance = (portalReturn != nil && !remoteCrossingFlags.isEmpty) ? 0.0 : returnResistance
+    guard let side = returnSide, let off = push(&ret, p, dx, dy, side, effResistance, returnZones, edgeOverride: portalEdge) else { return }
     returnSide = nil
     lastCross = now()
     Flash.shared.leave(at: p, side: side)
     var out: [String: Any] = ["event": "return", "offset": off]
-    if let d = returnDrag(at: p) { out["drag"] = d }
+    if let d = returnDrag(at: p, side) { out["drag"] = d }
     let moving = WindowGrab.shared.take(keepUp: false)
     if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid } // a grabbed window goes along
     emit(out)
@@ -537,7 +639,7 @@ final class Capture {
   /// The driver's left button still held in a file drag as the pointer goes back: it carries on
   /// there. Our drag in from it (DragIn) comes back (`back`: main cancels it here); a Finder drag
   /// ends on a catcher here and its files go over (`paths`).
-  private func returnDrag(at p: CGPoint) -> [String: Any]? {
+  private func returnDrag(at p: CGPoint, _ side: String) -> [String: Any]? {
     guard injector.heldButtons.contains(0) else { return nil }
     if DragIn.shared.active { return ["back": true] }
     guard dragFiles else { return nil }
@@ -546,12 +648,14 @@ final class Capture {
     injector.heldButtons.remove(0) // the catcher's button-up releases it
     DragIn.shared.swallowLocalDrag(at: p)
     log("return: drag through the edge, \(paths.count) file(s) on the drag pasteboard")
+    FlickEdge.shared.crossing(side)
     return ["paths": paths]
   }
 
   /// The driver pressed the left button here (injected, so the tap doesn't see it): a drag that
   /// starts now is a new one (draggedFiles).
   func injectedLeftDown() {
+    FlickEdge.shared.released() // nor pulled away yet
     dragPbCount = NSPasteboard(name: .drag).changeCount
   }
 
@@ -561,18 +665,10 @@ final class Capture {
     let out = side == "right" ? dx : side == "left" ? -dx : side == "bottom" ? dy : -dy
     let t = now()
     if t - st.at > 0.3 { st.push = 0 }
-    if t - lastCross < cooldown {
+    if portalShouldSuppress(now: t, lastCross: lastCross, cooldown: cooldown,
+                            arrival: arrival, side: side, guardWindow: guardWindow, minInward: guardInwardPx) {
       st.push = 0
       return nil
-    }
-    if var a = arrival, a.side == side {
-      if out < 0 { a.inward -= out }
-      if t - a.at < guardWindow && a.inward < 8 {
-        arrival = a
-        st.push = 0
-        return nil
-      }
-      arrival = nil
     }
     guard out > 0, (edgeOverride ?? Screens.isOuterEdge(p, side: side)),
           zones.map({ z in z.contains { ($0.side == nil || $0.side == side) && $0.range.contains(Screens.offset(p, side: side)) } }) ?? true else {
@@ -620,7 +716,7 @@ final class Capture {
       if let previous = previous, (portal.flags.rawValue != 0 || portal.key != nil),
          event.flags.contains(portal.flags), portal.key.map({ localDown.contains($0) }) ?? true,
          !portalShouldSuppress(now: now(), lastCross: lastCross, cooldown: cooldown,
-                               arrival: arrival, side: portal.side, guardWindow: guardWindow),
+                               arrival: arrival, side: portal.side, guardWindow: guardWindow, minInward: guardInwardPx),
          let hit = portalSharedEdgeHit(from: previous, to: p, display: rect, side: portal.side,
                                        range: portal.from...portal.to, displays: Screens.displays()) {
         portalPush.removeValue(forKey: portal.id)
@@ -634,7 +730,8 @@ final class Capture {
         continue
       }
       var state = portalPush[portal.id] ?? (push: 0.0, at: 0.0, since: 0.0)
-      let hit = push(&state, p, dx, dy, portal.side, resistance, nil)
+      let portalResistance = (portal.flags.rawValue != 0 || portal.key != nil) ? 0.0 : resistance
+      let hit = push(&state, p, dx, dy, portal.side, portalResistance, nil)
       portalPush[portal.id] = state
       if hit != nil { return (portal.id, portal.side, offset, nil, portal.from...portal.to, portal.localTarget) }
     }
@@ -643,7 +740,7 @@ final class Capture {
 
   private func handlePortalHit(_ hit: (id: String, side: String, offset: Double, pin: CGPoint?,
                                        sourceRange: ClosedRange<Double>, localTarget: PortalTarget?),
-                               at location: CGPoint) -> Bool {
+                               at location: CGPoint, flags: CGEventFlags) -> Bool {
     if let target = hit.localTarget {
       guard CGDisplayIsActive(target.display) != 0,
             let to = portalLocalDestination(offset: hit.offset, sourceRange: hit.sourceRange,
@@ -657,9 +754,9 @@ final class Capture {
       Flash.shared.arrive(at: to, side: target.side)
       return true
     }
-    startCapture(mouse: true, keyboard: cfgKeyboard, pin: hit.pin)
+    startCapture(mouse: true, keyboard: cfgKeyboard, pin: hit.pin, side: hit.side)
     Flash.shared.leave(at: hit.pin ?? location, side: hit.side)
-    emit(["event": "portal", "id": hit.id, "offset": hit.offset])
+    emit(["event": "portal", "id": hit.id, "offset": hit.offset, "crossingFlags": crossingBits(flags)])
     return true
   }
 
@@ -734,10 +831,11 @@ final class Capture {
       }
       if down {
         hkPending = kc // wait: a shortcut sends it, a tap doesn't
+      } else if remoteDown.remove(kc) != nil {
+        localDown.remove(kc) // press reached the other machine: its release follows (#574)
+        ev(["t": "k.ku", "code": code])
       } else if localDown.remove(kc) != nil {
         return false // pressed at home: release at home
-      } else if remoteDown.remove(kc) != nil {
-        ev(["t": "k.ku", "code": code])
       } else if hkPending == kc {
         hkPending = nil
       }
@@ -759,7 +857,11 @@ final class Capture {
     let down = flags & m.device != 0
     if capturing && capKeyboard {
       if down { syntheticMods.relinquishModifier(vk: kc, remoteDown: &remoteDown) }
-      if !down && localDown.remove(kc) != nil { return false } // pressed at home: release at home
+      if !down && keyReleaseRoute(keyVK: kc, localDown: localDown, remoteDown: remoteDown) == .local {
+        localDown.remove(kc)
+        return false // pressed at home only: release at home
+      }
+      localDown.remove(kc) // the press is (or was) the other machine's now (#574)
       if down { remoteDown.insert(kc) } else { remoteDown.remove(kc) }
       ev(["t": down ? "k.kd" : "k.ku", "code": code])
       return true
@@ -773,6 +875,8 @@ final class Capture {
   // and pinches: Mission Control, Spaces, App Exposé, Launchpad, Show Desktop), 31 swipe, 32 smart zoom.
   static let gestureTypes: Set<UInt32> = [18, 19, 20, 29, 30, 31, 32]
   static let systemDefined: UInt32 = 14 // NX_SYSDEFINED
+  // On macOS 27 a three-finger swipe up ends with a positive progress (#529).
+  static let upIsPositive = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
   // Private gesture fields (as WindowServer fills them for dock swipes).
   private static let fHidType = CGEventField(rawValue: 110)!, fMotion = CGEventField(rawValue: 123)!,
     fProgress = CGEventField(rawValue: 124)!, fPhase = CGEventField(rawValue: 132)!, fExit = CGEventField(rawValue: 129)!
@@ -780,7 +884,10 @@ final class Capture {
   /// While capturing: send what the gesture means (k.ge) and swallow it, so it doesn't also act on
   /// this Mac. At home: pass it through.
   private func onGesture(_ e: CGEvent) -> Bool {
-    guard capturing && capMouse else { return false }
+    guard capturing && capMouse else {
+      if wheelDrain.active && !isScrollCompanionGesture(e) { cancelWheelDrain() }
+      return false
+    }
     guard gestures else { return true }
     if e.getIntegerValueField(Capture.fHidType) == 23 { // dock swipe
       // Streamed as it happens (a Mac on the other side replays it, so Spaces and Mission Control
@@ -799,7 +906,7 @@ final class Capture {
         if ProcessInfo.processInfo.environment["MACSHARE_DEBUG_GESTURES"] != nil { log("dock swipe motion \(m) progress \(p)") }
         if abs(p) > 0.1 {
           out["mean"] = m == 1 ? (p < 0 ? "spaceLeft" : "spaceRight") // sign swapped: the PC went the wrong way
-            : m == 2 ? (p < 0 ? "overview" : "appWindows") // up: Mission Control; down: App Exposé
+            : m == 2 ? ((p < 0) != Capture.upIsPositive ? "overview" : "appWindows") // up: Mission Control; down: App Exposé
             : (p < 0 ? "launcher" : "desktop") // pinch in: Launchpad; spread: desktop
         }
         dock = nil
@@ -824,6 +931,7 @@ final class Capture {
     guard let kc = hkPending, capturing && capKeyboard, let code = KeyCodes.code(kc) else { hkPending = nil; return }
     hkPending = nil
     remoteDown.insert(kc)
+    localDown.remove(kc)
     ev(["t": "k.kd", "code": code])
   }
 
@@ -838,12 +946,13 @@ final class Capture {
         sourcePid: pid, ownPid: ownPid, flags: e.flags.rawValue, keyVK: keyVK, keyDom: code,
         isAutorepeat: repeatFlag, remoteDown: remoteDown, localDown: localDown) {
         for action in planned {
-          if action.down { remoteDown.insert(action.vk) }
+          if action.down { remoteDown.insert(action.vk); localDown.remove(action.vk) }
           ev(["t": action.down ? "k.kd" : "k.ku", "code": action.domCode])
         }
         return true
       }
       remoteDown.insert(keyVK)
+      localDown.remove(keyVK) // pressed at home, autorepeat crossed over: release follows (#574)
       ev(["t": "k.kd", "code": code])
     } else {
       if let planned = syntheticMods.planKeyUp(
@@ -869,7 +978,7 @@ final class Capture {
       if emergencyShortcut.matches(keyCode: kc, flags: e.flags, down: down, kbType: e.getIntegerValueField(.keyboardEventKeyboardType)) {
         let wasCapturing = capturing
         emergencyGate.stop()
-        if wasCapturing { stopCapture(side: nil, offset: nil) }
+        if wasCapturing { stopCapture(side: nil, offset: nil, allowDrain: false) }
         else {
           DragIn.shared.cancel() // avoid dropping a file when releasing the injected mouse button
           injector.releaseAll()
@@ -890,7 +999,21 @@ final class Capture {
     }
     if down && swallowUps.contains(kc) { return true } // suppress autorepeat until the release
     if capturing && capKeyboard {
-      if !down && localDown.remove(kc) != nil { return false }
+      if !down {
+        // A press that reached the other machine (or is deferred to the session tap) owns
+        // its release, even if the key was first pressed at home — else it sticks (#574).
+        switch keyReleaseRoute(keyVK: kc, localDown: localDown, remoteDown: remoteDown, deferredKeys: deferredKeys) {
+        case .deferred:
+          localDown.remove(kc)
+          e.setIntegerValueField(.eventSourceUserData, value: deferredMark)
+          return false
+        case .local:
+          localDown.remove(kc)
+          return false
+        case .remote, nil:
+          localDown.remove(kc)
+        }
+      }
       let pid = Int32(e.getIntegerValueField(.eventSourceUnixProcessID))
       let userData = e.getIntegerValueField(.eventSourceUserData)
       if down,
@@ -900,10 +1023,6 @@ final class Capture {
            blockedByEmergency: false, localKeyRelease: false, flags: e.flags.rawValue) {
         e.setIntegerValueField(.eventSourceUserData, value: deferredMark)
         deferredKeys.insert(kc)
-        return false
-      }
-      if !down, deferredKeys.contains(kc) {
-        e.setIntegerValueField(.eventSourceUserData, value: deferredMark)
         return false
       }
       return forwardCapturedKey(e, keyVK: kc, down: down)
@@ -973,14 +1092,13 @@ final class Capture {
           : type == .rightMouseDown || type == .rightMouseUp ? 1 : Int(e.getIntegerValueField(.mouseEventButtonNumber))
         ev(["t": isDown ? "k.md" : "k.mu", "b": b])
       } else if type == .scrollWheel {
-        if e.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 {
-          ev(["t": "k.wh", "mode": "pixel",
-              "dx": -e.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
-              "dy": -e.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)])
-        } else {
-          ev(["t": "k.wh", "mode": "line",
-              "dx": -e.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2),
-              "dy": -e.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)])
+        let enabled = wheelTap.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) } ?? false
+        let action = wheelAction(e, atSession: false, sessionEnabled: enabled,
+                                 sharingMouse: true, injectedMark: injectedMark)
+        if let message = action.message {
+          ev(message)
+        } else if action == .pass {
+          return false
         }
       } else if dx != 0 || dy != 0 {
 #if TDFAST
@@ -993,9 +1111,26 @@ final class Capture {
       return true
     }
 
+    if wheelDrain.active && isFreshLocalHIDScroll(e) { cancelWheelDrain() }
+
     if noteLocal(type, dx, dy) { return false } // ours again: the event goes on here as it is
+    if dx != 0 || dy != 0 {
+      arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
+    }
     let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags) : true
     if type == .leftMouseDown { dragPbCount = NSPasteboard(name: .drag).changeCount }
+    if !capturing { // Drag.swift
+      if type == .leftMouseDragged {
+        if edgeEnabled, dragFiles {
+#if MULTI
+          FlickEdge.shared.pull(e.location, sides)
+#else
+          FlickEdge.shared.pull(e.location, [side])
+#endif
+        }
+        if !FlickEdge.shared.sides.isEmpty { FlickEdge.shared.follow(e.location, files: draggedFiles) }
+      } else if type == .leftMouseUp { FlickEdge.shared.released() }
+    }
     // A file drag pushed through the crossing edge carries the files over.
 #if MULTI
     if type == .leftMouseDragged, !capturing, edgeEnabled, dragFiles, allowed,
@@ -1003,10 +1138,11 @@ final class Capture {
       let paths = draggedFiles()
       log("edge: drag through the edge, \(paths.count) file(s) on the drag pasteboard")
       if !paths.isEmpty {
-        startCapture(mouse: true, keyboard: cfgKeyboard)
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: hit.side)
         DragIn.shared.swallowLocalDrag(at: e.location) // Finder's drag ends here, quietly
         Flash.shared.leave(at: e.location, side: hit.side)
-        emit(["event": "edge", "side": hit.side, "offset": hit.offset, "drag": ["paths": paths]])
+        FlickEdge.shared.crossing(hit.side)
+        emit(["event": "edge", "side": hit.side, "offset": hit.offset, "crossingFlags": crossingBits(e.flags), "drag": ["paths": paths]])
         return true
       }
     }
@@ -1016,9 +1152,10 @@ final class Capture {
       let paths = draggedFiles()
       log("edge: drag through the edge, \(paths.count) file(s) on the drag pasteboard")
       if !paths.isEmpty {
-        startCapture(mouse: true, keyboard: cfgKeyboard)
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: side)
         DragIn.shared.swallowLocalDrag(at: e.location) // Finder's drag ends here, quietly
         Flash.shared.leave(at: e.location, side: side)
+        FlickEdge.shared.crossing(side)
         emit(["event": "edge", "offset": off, "crossingFlags": crossingBits(e.flags), "drag": ["paths": paths]])
         return true
       }
@@ -1032,13 +1169,13 @@ final class Capture {
       lastPortalPoint = (e.location, now())
       if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
          let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
-        return handlePortalHit(hit, at: e.location)
+        return handlePortalHit(hit, at: e.location, flags: e.flags)
       }
       if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
          let hit = edgeCrossing(e.location, dx: dx, dy: dy) {
-        startCapture(mouse: true, keyboard: cfgKeyboard) // capture first, so no motion leaks
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: hit.side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: hit.side)
-        var out: [String: Any] = ["event": "edge", "side": hit.side, "offset": hit.offset]
+        var out: [String: Any] = ["event": "edge", "side": hit.side, "offset": hit.offset, "crossingFlags": crossingBits(e.flags)]
         let moving = grab.take(keepUp: true)
         if moving != 0 { out["moving"] = moving; out["movingPid"] = WindowGrab.shared.pid } // a grabbed window goes along
         emit(out)
@@ -1049,13 +1186,13 @@ final class Capture {
       lastPortalPoint = (e.location, now())
       if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
          let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
-        return handlePortalHit(hit, at: e.location)
+        return handlePortalHit(hit, at: e.location, flags: e.flags)
       }
       // A portal owns its range: the automatic path must not bypass its shortcut.
       if portalCovers(e.location, side: side) { checkReturn(e.location, dx: dx, dy: dy, flags: e.flags); return false }
       if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
          let off = push(&edge, e.location, dx, dy, side, resistance, edgeZones) {
-        startCapture(mouse: true, keyboard: cfgKeyboard) // capture first, so no motion leaks
+        startCapture(mouse: true, keyboard: cfgKeyboard, side: side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: side)
         var out: [String: Any] = ["event": "edge", "offset": off, "crossingFlags": crossingBits(e.flags)]
         let moving = grab.take(keepUp: true)

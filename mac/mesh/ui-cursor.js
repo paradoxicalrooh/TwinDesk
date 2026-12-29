@@ -19,6 +19,8 @@ UI.tab({
     const { el, api } = UI;
     const status = UI.note('info', '', { literal: true });
     const lock = UI.cursorLock();
+    // Another Mac here, and macOS's own Universal Control allowed: both want the pointer at the edge.
+    const ucCard = UI.card('', [UI.row(I18n.t('Universal Control is on'), I18n.t('macOS can take the pointer at the same edge, and then TwinDesk doesn’t cross. To use only TwinDesk there, turn it off in System Settings › Displays › Advanced.'), [UI.button(I18n.t('Open'), () => api.openSettings('displays'), 'small')])]);
 
     // A row whose label follows the other computer's name (UI.names fills it on render).
     const peerRow = (label, hint, controls) => {
@@ -30,6 +32,8 @@ UI.tab({
     const drive = UI.switch((v) => api.setKvm({ driveOther: v }), { label: I18n.t('Use here, control there') });
     const driven = UI.switch((v) => api.setKvm({ beDriven: v }), { label: I18n.t('Let it control this computer') });
     const resistance = UI.slider({ min: 0, max: 400, step: 10, format: (v) => `${v} px` }, (v) => api.setKvm({ resistancePx: v }));
+    const crossCooldown = UI.slider({ min: 0, max: 500, step: 10, format: (v) => (v ? `${v} ms` : I18n.t('None')) }, (v) => api.setKvm({ crossCooldownMs: v }));
+    const arrivalGuard = UI.slider({ min: 0, max: 500, step: 10, format: (v) => (v ? `${v} ms` : I18n.t('None')) }, (v) => api.setKvm({ arrivalGuardMs: v }));
     // Hold a key to cross (#230; in Multi-device, this Mac's own mouse and trackpad at its edges) and
     // the emergency return (#178).
     const portals = typeof CursorPortalsUI !== "undefined" ? CursorPortalsUI.create() : null; // Cursor portals (module cursor)
@@ -57,6 +61,8 @@ UI.tab({
     const syncRow = UI.row(I18n.t('Sync touchpads'), I18n.t('On: every computer’s mouse and trackpad move the one pointer, wherever it is. Off: using a computer’s own trackpad takes its pointer back. The same on both'), [syncPads]);
     const shake = UI.switch((v) => api.setKvm({ shakeHome: v }), { label: I18n.t('Shake to bring the pointer back') });
     const shakeRow = UI.row(I18n.t('Shake to bring the pointer back'), I18n.t('While you use another computer, shake this computer’s mouse or trackpad left and right: the pointer comes back here'), [shake]);
+    const crossAnim = UI.switch((v) => api.setKvm({ crossAnim: v }), { label: I18n.t('Crossing animation') }); // #569
+    const crossAnimRow = UI.row(I18n.t('Crossing animation'), I18n.t('A short glow where the pointer leaves or arrives. For this computer only'), [crossAnim]);
     const ble = UI.switch((v) => api.setKvm({ ble: v }), { label: I18n.t('Over Bluetooth') });
     const bleRow = UI.row(I18n.t('Over Bluetooth'), I18n.t('When {name} isn’t on this network and you’re connected through Bluetooth (slower). Off: nothing crosses until you’re on Wi-Fi again. The same on both'), [ble]);
     // #158: the pointer and keys over Bluetooth while the rest stays on Wi-Fi (shared/bleinput.js), for
@@ -77,7 +83,7 @@ UI.tab({
     bleInputRow.hidden = !(window.MeshIntro && window.MeshIntro.ask);
 
     // A phone as the peer: how the pointer and keys reach it (settings.phone.input, the phone's own toggle too).
-    const via = UI.segmented([{ value: 'adb', label: 'ADB' }, { value: 'phone', label: I18n.t('Accessibility') }], (v) => api.setPhone({ input: v, inputPicked: true }));
+    const via = UI.pictures([{ value: 'adb', pic: 'via-adb', label: 'ADB' }, { value: 'phone', pic: 'via-app', label: I18n.t('Accessibility') }], (v) => api.setPhone({ input: v, inputPicked: true }), I18n.t('Control the phone with'));
     const viaRow = UI.row(I18n.t('Through'), I18n.t('ADB: full control. Accessibility: TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth, no developer options'), [via.el]);
     let driven2 = null;
     let crossingModifierRow = null;
@@ -90,6 +96,7 @@ UI.tab({
       UI.groupedSections([
         { id: 'sharing', title: I18n.t('Sharing'), cards: [
           status,
+          ucCard,
           UI.pair(
         UI.dir('m2w', [peerRow(I18n.t('Use {me}’s mouse and keyboard on {name}'), I18n.t('Push the pointer past the edge'), [drive]), viaRow]),
         UI.dir('w2m', [driven2 = peerRow(I18n.t('Use {name}’s mouse and keyboard on {me}'), '', [driven])]),
@@ -106,6 +113,8 @@ UI.tab({
           UI.card(I18n.t('Emergency return'), [UI.row(I18n.t('Return shortcut'), I18n.t('Stops input sharing and returns the pointer if the input helper responds. Set separately on each Mac.'), [emergencyKey.el])]),
           UI.card(I18n.t('Feel'), [
         UI.row(I18n.t('Edge resistance'), I18n.t('Push a little further to cross'), [resistance]),
+        UI.row(I18n.t('Crossing cooldown'), I18n.t('After you arrive, wait this long before crossing back out the same edge (0 = off)'), [crossCooldown]),
+        UI.row(I18n.t('Arrival guard'), I18n.t('Ignore accidental flicks off the edge you just came through (0 = off)'), [arrivalGuard]),
         crossingModifierRow = UI.row(I18n.t('Hold key to switch'), I18n.t('Hold this key when this Mac’s own mouse or trackpad leaves it at an edge.'), [crossingModifier.el]),
         UI.row(I18n.t('Stay while an app is fullscreen'), I18n.t('The pointer doesn’t leave at an edge while a game, video or presentation fills the screen. The hotkey still switches.'), [stayFull.el]),
         UI.row(I18n.t('Pointer speed here'), I18n.t('Another computer’s mouse on this Mac, and this Mac’s on a phone'), [speed]),
@@ -114,6 +123,7 @@ UI.tab({
         gestureRow,
         syncRow,
         shakeRow,
+        crossAnimRow,
       ]),
         ] },
         { id: 'more', title: I18n.t('More'), cards: [
@@ -137,11 +147,16 @@ UI.tab({
       const [kind, text] = UI.kvmStatus(s);
       status.className = `note ${kind}`;
       status.set(text);
+      // The switch above is the selected device's; every other one goes by its own (kvm.js _linkedFor).
+      const shares = (p) => (p.selected ? k.linked !== false && !(s.input && s.input.paused) : (k.linkedBy || {})[p.id] !== false);
+      ucCard.hidden = !(s.universalControl === true && k.mouse && (s.peers || []).some((p) => p.os === 'mac' && p.connected && shares(p)));
       lock.update(s);
       driven2.setHint(I18n.t('Double-tap the hotkey to take everything back'));
       drive.set(k.driveOther);
       driven.set(k.beDriven);
       resistance.set(k.resistancePx);
+      crossCooldown.set(k.crossCooldownMs);
+      arrivalGuard.set(k.arrivalGuardMs);
       crossingModifier.set(k.crossingModifier || '');
       stayFull.set(!!k.stayFullscreen);
       // Portals have their own keys: Hold key to switch steps aside while they're on.
@@ -155,6 +170,7 @@ UI.tab({
       gestures.set(k.gestures !== false);
       syncPads.set(k.syncPads === true);
       shake.set(k.shakeHome !== false);
+      crossAnim.set(k.crossAnim !== false);
       ble.set(k.ble !== false);
       viaRow.hidden = !UI.peer(s).phone;
       via.set(((s.phone || {}).bridge || {}).input || (((s.phone || {}).settings || {}).input === 'phone' ? 'phone' : 'adb'));

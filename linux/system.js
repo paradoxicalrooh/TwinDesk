@@ -16,16 +16,19 @@
 'use strict';
 
 const { execFile } = require('child_process');
+const Pkexec = require('../shared/pkexec.js'); // pkexec where the app may not gain rights (#515)
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const P = require('../shared/protocol.js');
 
-const PORTS = { tcp: P.PORT, udp: P.DISCOVERY_PORT };
+const Ports = require('../shared/ports.js');
+const PORTS = { get tcp() { return Ports.tcp(); }, get udp() { return Ports.udp(); } }; // General › Advanced
+const portsKey = () => PORTS.tcp + '/' + PORTS.udp; // what ufw was fixed for (it can't be asked)
 
 function run(cmd, args, timeout = 8000) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout }, (err, stdout, stderr) => {
+    execFile(...Pkexec.command(cmd, args), { timeout }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(stdout || '').trim(), err: String(stderr || '').trim() });
     });
   });
@@ -57,11 +60,16 @@ async function checkFirewall(fixed) {
   return { ok: true, tool: '', message: 'No firewall is on' };
 }
 
+// firewall-cmd --get-active-zones: "FedoraWorkstation (default)\n  interfaces: wlp2s0\n". Zone names
+// are the lines that don't start with a space, without what newer firewalld adds after them (#509).
+function activeZones(out) {
+  return String(out || '').split('\n').filter((l) => l && !/^\s/.test(l)).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
+}
+
 // The zones firewalld uses now (each network interface's, else the default one).
 async function firewalldZones() {
   const act = await run('firewall-cmd', ['--get-active-zones']);
-  // "FedoraWorkstation\n  interfaces: wlp2s0\n": zone names are the lines that don't start with a space
-  const zones = act.ok ? act.out.split('\n').filter((l) => l && !/^\s/.test(l)).map((l) => l.trim()) : [];
+  const zones = act.ok ? activeZones(act.out) : [];
   if (zones.length) return zones;
   const def = await run('firewall-cmd', ['--get-default-zone']);
   return def.ok && def.out ? [def.out] : [];
@@ -95,16 +103,17 @@ async function firewalldOpen() {
 // Also mDNS (5353/udp): adb finds a phone's wireless debugging with it (phone-bridge.js).
 async function fixFirewall(tool) {
   if (fs.existsSync('/etc/NIXOS')) {
-    throw new Error('On NixOS, add networking.firewall.allowedTCPPorts = [ 47800 ]; and networking.firewall.allowedUDPPorts = [ 47801 5353 ]; in configuration.nix (or enable services.twindesk.enable).');
+    throw new Error('On NixOS, add networking.firewall.allowedTCPPorts = [ ' + PORTS.tcp + ' 47802 ]; and networking.firewall.allowedUDPPorts = [ ' + PORTS.udp + ' 5353 ]; in configuration.nix (or enable services.twindesk.enable).');
   }
   let script;
+  const std = PORTS.udp === P.DISCOVERY_PORT ? '' : P.DISCOVERY_PORT; // the standard one stays open too
   if (tool === 'firewalld') {
     // Each active zone (an interface in a zone other than the default one is let in too); one
     // permanent change per command, as some firewalld versions refuse ports and a service together.
     const zones = (await firewalldZones()).filter((z) => /^[\w.-]+$/.test(z));
     const zs = zones.length ? zones.map((z) => ' --zone=' + z) : [''];
-    script = zs.map((z) => 'firewall-cmd --permanent' + z + ' --add-port=' + PORTS.tcp + '/tcp --add-port=' + PORTS.udp + '/udp && firewall-cmd --permanent' + z + ' --add-service=mdns').join(' && ') + ' && firewall-cmd --reload';
-  } else script = 'ufw allow ' + PORTS.tcp + '/tcp && ufw allow ' + PORTS.udp + '/udp && ufw allow 5353/udp';
+    script = zs.map((z) => 'firewall-cmd --permanent' + z + ' --add-port=' + PORTS.tcp + '/tcp --add-port=' + PORTS.udp + '/udp' + (std && ' --add-port=' + std + '/udp') + ' --add-port=' + P.QR_SHARE_PORT + '/tcp && firewall-cmd --permanent' + z + ' --add-service=mdns').join(' && ') + ' && firewall-cmd --reload';
+  } else script = 'ufw allow ' + PORTS.tcp + '/tcp && ufw allow ' + PORTS.udp + '/udp' + (std && ' && ufw allow ' + std + '/udp') + ' && ufw allow 5353/udp && ufw allow ' + P.QR_SHARE_PORT + '/tcp'; // and Share by QR code's page
   const r = await run('pkexec', ['sh', '-c', script], 120000);
   if (r.ok) return true;
   throw new Error(r.code === 126 ? 'the password prompt was closed' : r.err || 'pkexec failed');
@@ -175,6 +184,23 @@ function helperBin(bundled) {
   return bundled;
 }
 
+// /proc/bus/input/devices: the event devices that are keyboards (the kbd handler and key repeat, so
+// not a power button) and pointers (a mouse handler). {keyboards, pointers}: /dev/input/eventN paths.
+function inputKinds(text) {
+  const out = { keyboards: [], pointers: [] };
+  for (const block of String(text || '').split(/\n\s*\n/)) {
+    const h = /^H: Handlers=(.*)$/m.exec(block);
+    if (!h) continue;
+    const handlers = h[1].trim().split(/\s+/);
+    const ev = handlers.find((x) => /^event\d+$/.test(x));
+    if (!ev) continue;
+    const bits = parseInt((/^B: EV=([0-9a-f]+)\s*$/mi.exec(block) || [])[1] || '0', 16);
+    if (handlers.includes('kbd') && (bits & 0x100000)) out.keyboards.push('/dev/input/' + ev);
+    if (handlers.some((x) => /^mouse\d+$/.test(x))) out.pointers.push('/dev/input/' + ev);
+  }
+  return out;
+}
+
 // Wayland: can the helper inject (/dev/uinput) and read the devices (/dev/input/event*)? Through
 // its setgid copy (scoped), or because this user can (the input group from an older Fix: `group`,
 // which lets every program the user runs read the keyboard). stale: a copy from another version.
@@ -187,11 +213,31 @@ function inputAccess() {
   const bundled = path.join(BIN_DIR, HELPERS[0]);
   const scoped = helperBin(bundled) !== bundled;
   const uinput = can('/dev/uinput', fs.constants.W_OK) || (scoped && byGroup('/dev/uinput', 0o020));
-  const read = events.some((p) => can(p, fs.constants.R_OK) || (scoped && byGroup(p, 0o040)));
+  const readable = (p) => can(p, fs.constants.R_OK) || (scoped && byGroup(p, 0o040));
+  // Every keyboard and pointer there is: a mouse readable through an ACL with the keyboards not
+  // crosses over but types here (#508). Not known (no /proc): any device.
+  let kinds = null;
+  try { kinds = inputKinds(fs.readFileSync('/proc/bus/input/devices', 'utf8')); } catch (_) { /* not there */ }
+  const these = kinds ? [...kinds.keyboards, ...kinds.pointers].filter((p) => events.includes(p)) : [];
+  const read = these.length ? these.every(readable) : events.some(readable);
   // Another version's copy, or an older Fix's that any account could run (Fix takes it away).
   const stale = !scoped && !nixos() && [SCOPED_DIR, SCOPED_ROOT].some((d) => fs.existsSync(path.join(d, HELPERS[0])));
   const group = gid !== null && process.getgroups().includes(gid);
   return { uinput, read, scoped, stale, group };
+}
+
+// 'input' is missing when the helper can't inject (/dev/uinput) or its copy is stale: a copy
+// from another version or an older Fix's means the helper can't read the devices until Fix
+// runs again (#499).
+function inputMissing(access) {
+  return !access.uinput || !!access.stale;
+}
+
+// '' or the log note for a stale Fix copy. inputAccess is a Wayland check (and stale is never
+// set on NixOS), so only a Wayland session with a stale copy gets the note.
+function staleNote() {
+  if (session().type !== 'wayland' || !inputAccess().stale) return '';
+  return 'input access: Fix is from another TwinDesk version, so the helper can’t read the mouse and keyboard. Setup › Input access › Fix once more';
 }
 
 function user() {
@@ -272,4 +318,4 @@ async function removeInput() {
 }
 
 module.exports = {
-  portsCover, session, checkFirewall, fixFirewall, inputBlocker, inputAccess, fixInput, leaveInputGroup, removeInput, helperBin };
+  portsCover, portsKey, activeZones, inputKinds, session, checkFirewall, fixFirewall, inputBlocker, inputAccess, inputMissing, staleNote, fixInput, leaveInputGroup, removeInput, helperBin };

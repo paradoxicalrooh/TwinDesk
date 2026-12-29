@@ -125,17 +125,36 @@ function firefoxTab(roots, windowTitle) {
 
 // ---- Chromium ----
 
-let crCache = { file: '', at: 0, rows: [] };
-function chromiumRows(b) {
+const crCache = new Map();
+function chromiumTab(b, windowTitle) {
   const roots = b.roots[plat] || [];
   const files = [];
   for (const r of roots) {
     if (b.single) files.push(path.join(r, 'History'));
     else for (const prof of dirs(r)) files.push(path.join(prof, 'History'));
   }
-  const n = newest(files);
-  if (!n) return [];
-  if (crCache.file === n.file && crCache.at === n.at) return crCache.rows;
+  const histories = files.map((file) => ({ file, at: mtime(file) })).filter((n) => n.at > 0).sort((a, b) => b.at - a.at);
+  const present = new Set(histories.map((n) => n.file));
+  for (const file of crCache.keys()) if (!present.has(file)) crCache.delete(file);
+  // Preserve the newest profile's match; only search other profiles when its title is absent.
+  for (const n of histories) {
+    const row = chromiumRows(n).find((r) => titleMatches(windowTitle, r.title));
+    if (row) return row;
+  }
+  return null;
+}
+
+function chromiumRows(n) {
+  // Chromium commits live history to the WAL without rewriting the main database.
+  let walAt = 0;
+  let walSize = 0;
+  try {
+    const wal = fs.statSync(n.file + '-wal');
+    walAt = wal.mtimeMs;
+    walSize = wal.size;
+  } catch (_) { /* no WAL */ }
+  const cached = crCache.get(n.file);
+  if (cached && cached.at === n.at && cached.walAt === walAt && cached.walSize === walSize) return cached.rows;
   const { DatabaseSync } = require('node:sqlite');
   const tmp = path.join(os.tmpdir(), 'twindesk-history-' + process.pid);
   try {
@@ -145,12 +164,12 @@ function chromiumRows(b) {
     }
     const db = new DatabaseSync(tmp, { readOnly: true });
     try {
-      crCache = { file: n.file, at: n.at, rows: db.prepare('SELECT url, title FROM urls ORDER BY last_visit_time DESC LIMIT 400').all() };
+      crCache.set(n.file, { at: n.at, walAt, walSize, rows: db.prepare('SELECT url, title FROM urls ORDER BY last_visit_time DESC LIMIT 400').all() });
     } finally { db.close(); }
   } finally {
     for (const x of ['', '-wal', '-journal']) { try { fs.unlinkSync(tmp + x); } catch (_) { /* gone */ } }
   }
-  return crCache.rows;
+  return crCache.get(n.file).rows;
 }
 
 function tabOf(app, windowTitle) {
@@ -158,23 +177,29 @@ function tabOf(app, windowTitle) {
   if (!b) return null;
   try {
     if (b.family === 'firefox') return firefoxTab(b.roots[plat] || [], windowTitle);
-    const row = chromiumRows(b).find((r) => titleMatches(windowTitle, r.title));
+    const row = chromiumTab(b, windowTitle);
     return row ? { url: row.url, title: row.title } : null;
   } catch (e) {
     return null;
   }
 }
 
-// The title shows this file's name, as a word of its own ("report.odt - LibreOffice Writer", "*notes.txt - Mousepad", "report - Word").
+// The title shows this file's name, as a word of its own ("report.odt - LibreOffice Writer", "*notes.txt - Mousepad", "report - Word", a full path's last part).
 function titleShows(title, name) {
   const t = String(title || '');
   const n = String(name || '');
   if (n.length < 2) return false;
-  const i = t.toLowerCase().indexOf(n.toLowerCase());
-  if (i < 0) return false;
-  const before = i === 0 || ' *[(-—–•|'.includes(t[i - 1]);
-  const end = i + n.length;
-  return before && (end === t.length || ' *])-—–•|:'.includes(t[end]));
+  const hay = t.toLowerCase();
+  const needle = n.toLowerCase();
+  // Every place it occurs: a title may show a longer name it sits inside first
+  // ("mynotes.txt - notes - Editor"), or the full path ("C:\Users\me\notes.txt - Notepad++",
+  // "/home/me/report.pdf - Editor"), where a path separator stands before the name.
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    const before = i === 0 || ' *[(-—–•|/\\"\'“‘'.includes(t[i - 1]);
+    const end = i + n.length;
+    if (before && (end === t.length || ' *])-—–•|:"\'”’'.includes(t[end]))) return true;
+  }
+  return false;
 }
 
 // A window's title by part: "Page - Google Chrome" → {page: 'Page', app: 'Google Chrome'},

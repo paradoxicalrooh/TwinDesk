@@ -178,7 +178,7 @@
           const hint = [kind(d), status(d), d.ip, d.online && d.link === 'USB-C' ? 'USB-C' : '', d.online ? (d.secure ? tr('Secure') : tr('Not secure')) : '', d.push ? tr('Notifications on') : ''].filter(Boolean).join(', ');
           return UI.row(d.name, hint, [
             UI.button(tr('Open'), () => UI.openWebDev(d.id), 'small'),
-            UI.button(tr('Forget'), () => api().webForget(d.id), 'small'),
+            UI.button(tr('Forget'), () => api().webForget(d.id), 'small grow'),
           ], { literal: true });
         }) : [UI.row(tr('No devices yet'), tr('Paired devices appear here and in the sidebar.'), [])]));
       };
@@ -271,12 +271,14 @@
     id: 'airplay',
     group: 7,
     order: 91,
-    icon: 'folder',
+    icon: 'airplay',
     title: 'AirPlay & SMB',
     desc: 'This computer’s shared folder in the Files app on an iPhone or iPad, and AirPlay.',
     color: 'linear-gradient(#ffd60a, #ff9f0a)',
     badge: (s) => ((W(s).share && W(s).share.on) || (W(s).airplay && W(s).airplay.on) ? 'on' : ''),
-    build(body) {
+    build(body, page) {
+      // Opened from TwinDesk iPhone: shown until another page is (UI.tourPeek keeps a hidden page showing).
+      if (page) new MutationObserver(() => { if (page.hidden && UI.tourPeek === 'airplay') UI.tourPeek = null; }).observe(page, { attributes: true, attributeFilter: ['hidden'] });
       const shareSw = UI.switch((v) => api().webShareSet(v));
       const shareRow = UI.row(tr('Share a folder'), '', [shareSw], { literalHint: true });
       const folderRow = UI.row(tr('Folder'), '', [UI.button(tr('Choose…'), () => api().webShareFolder(), 'small')], { literalHint: true });
@@ -366,8 +368,8 @@
   const LOOK = {
     share: ['display', 'linear-gradient(#5ac8fa, #0a84ff)'], receive: ['receive', 'linear-gradient(#5ac8fa, #0a84ff)'],
     remote: ['remote', 'linear-gradient(#bf5af2, #8944ab)'], clipboard: ['clipboard', 'linear-gradient(#64d2ff, #30b0c7)'],
-    notifications: ['bell', 'linear-gradient(#ff6961, #ff3b30)'], files: ['files', 'linear-gradient(#64d2ff, #0a84ff)'],
-    audio: ['audio', 'linear-gradient(#ff6482, #ff2d55)'], camera: ['camera', 'linear-gradient(#bf5af2, #8944ab)'],
+    notifications: ['bell', 'linear-gradient(#ff6961, #ff3b30)'], files: ['files', 'linear-gradient(#5ac8fa, #007aff)'],
+    audio: ['audio', 'linear-gradient(#ff6482, #ff2d55)'], camera: ['camera', 'linear-gradient(#6be585, #28a745)'],
   };
   const devPage = (id, base, extra) => UI.tab({ id, web: true, icon: (LOOK[base] || [])[0] || like(base, 'icon') || base, color: (LOOK[base] || [])[1] || like(base, 'color') || 'linear-gradient(#8e8e93, #636366)', ...extra });
   // A switch of this device's settings, and its row.
@@ -466,7 +468,7 @@
       ]);
       const airplay = UI.airplayPlaying ? UI.airplayPlaying() : null; // music this device plays here (AirPlay)
       body.append(hero, ...(airplay ? [airplay.el] : []), shortcuts.el, lower, pairCard);
-      const fact = (k, v) => (v ? [el('dt', { text: k }), el('dd', { text: v })] : []);
+      const fact = (k, v) => (v ? [UI.fact(k, v)] : []);
       const tablet = (d) => /ipad|tablet|tab\b|pad/i.test(`${d.model || ''} ${d.os || ''}`);
       let dropKey = '';
       return (s) => {
@@ -527,6 +529,7 @@
       const screenSw = allowSw('screen');
       const extendSw = allowSw('extend');
       const controlSw = allowSw('control');
+      const appsSw = allowSw('apps');
       const q = UI.select ? UI.select([[0, tr('As the device asks')], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']].map(([value, label]) => ({ value, label })), (v) => UI.webDev && api().webAllow({ id: UI.webDev, maxH: Number(v) })) : null;
       const stRow = UI.row(tr('Status'), '', [UI.button(tr('Stop'), () => UI.webDev && api().webStopScreen(UI.webDev), 'small')], { literalHint: true });
       const extRow = UI.row(tr('Extend'), '', [extendSw]);
@@ -542,6 +545,7 @@
           UI.row(tr('Allow this device to view this screen'), tr('Includes this computer’s audio when the device requests it.'), [screenSw]),
           extRow,
           UI.row(tr('Allow this device to control this computer'), tr('Mouse, keyboard and pen from the screen viewer, and the Remote page.'), [controlSw]),
+          UI.row(tr('Allow this device to open apps'), tr('Opens this computer’s apps there, each in a window of its own. Needs control.'), [appsSw]),
         ]),
         UI.card(tr('Sharing'), [
           dispRow,
@@ -554,7 +558,7 @@
       return (s) => {
         const d = UI.webDevOf(s);
         if (!d) return;
-        setAll(d, [screenSw, extendSw, controlSw]);
+        setAll(d, [screenSw, extendSw, controlSw, appsSw]);
         if (q) q.set(String((d.allow || {}).maxH || 0));
         const al = d.allow || {};
         const ds = W(s).displays || [];
@@ -1001,7 +1005,7 @@
         key = k;
         list.replaceChildren(...(w.devices.length ? w.devices.map((d) => UI.row(d.name, [kind(d) !== d.name ? kind(d) : '', status(d)].filter(Boolean).join(', '), [
           d.online ? el('span', { class: 'pill good', text: tr('Connected') }) : el('span', { class: 'pill muted', text: tr('Paired') }),
-          UI.button(tr('Forget'), () => api().webForget(d.id), 'small'),
+          UI.button(tr('Forget'), () => api().webForget(d.id), 'small grow'),
         ], { literal: true })) : [UI.row(tr('No web devices yet'), w.running ? tr('Pair an iPhone, iPad or any browser with the QR code in TwinDesk Web.') : tr('Turn on TwinDesk Web to pair an iPhone, iPad or any browser.'), [])]));
       },
     };
@@ -1015,14 +1019,7 @@
   // SMB after its pages (above General and About); back where they were after. Their items are moved,
   // not copied: the shell keeps them.
   const MOVED = ['connection', 'web', 'airplay'];
-  let arranged = false;
-  let order = null;
-  const arrange = (on) => {
-    const nav = document.getElementById('nav');
-    if (!nav || on === arranged) return;
-    arranged = on;
-    if (!order) order = [...nav.children];
-    if (!on) return nav.replaceChildren(...order);
+  UI.webOrder = (order) => {
     const idOf = (li) => { const b = li.querySelector('[aria-controls]'); return b ? b.getAttribute('aria-controls').replace(/^page-/, '') : ''; };
     const moved = order.filter((li) => MOVED.includes(idOf(li)));
     const conn = moved.find((li) => idOf(li) === 'connection');
@@ -1032,12 +1029,12 @@
     rest.splice(at < 0 ? rest.length : at, 0, gap, ...moved.filter((li) => li !== conn));
     const ov = rest.findIndex((li) => idOf(li) === 'wd-overview');
     if (conn) rest.splice(ov < 0 ? 0 : ov + 1, 0, conn);
-    nav.replaceChildren(...rest);
+    return rest;
   };
   // After the shell's own pass (it shows and hides gaps by group): no gap first, none twice.
   const tidyGaps = () => {
     const nav = document.getElementById('nav');
-    if (!nav || !UI.webDev) return;
+    if (!nav || !UI.webDev || UI.arranged()) return; // Arrange has its own (shared/ui-arrange.js)
     let prevGap = true;
     for (const li of nav.children) {
       if (li.hidden) continue;
@@ -1056,7 +1053,7 @@
     return { text, dot: d.online ? 'good' : '' };
   };
   UI.webTiles = (box, s, pick) => {
-    arrange(!!UI.webDev);
+    UI.arrangeFollow(s); // the order for the kind of device in session
     queueMicrotask(tidyGaps);
     if (!box) return;
     const w = W(s);

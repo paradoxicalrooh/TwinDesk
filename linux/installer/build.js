@@ -32,7 +32,7 @@ if (ARCH === 'arm64' && !process.env.USE_SYSTEM_FPM) {
 // linux/fullkvm and shared/fullkvm (the service); the normal packages have none of it, and the
 // hooks in the app (shared/edition.js) stay off without those folders.
 const FULL_KVM = process.env.TWINDESK_EDITION === 'full-kvm';
-const SKIP = new Set(['node_modules', 'dist', 'installer', 'test', 'package-lock.json', ...(FULL_KVM ? [] : ['fullkvm'])]); // tests (mesh/test) stay out of the package
+const SKIP = new Set(['node_modules', 'dist', 'installer', 'test', 'package-lock.json', 'kde', ...(FULL_KVM ? [] : ['fullkvm'])]); // tests (mesh/test) stay out of the package
 
 function copy(from, to, filter = () => true) {
   const st = fs.statSync(from);
@@ -63,6 +63,7 @@ async function main() {
   } else {
     console.log('Building the helper…');
     execFileSync('sh', [path.join(ROOT, 'linux-helper', 'build.sh')], { stdio: 'inherit' });
+    if (FULL_KVM) execFileSync('sh', [path.join(ROOT, 'linux/kde/build.sh')], { stdio: 'inherit' });
     // iPhone app signing's helper (ios-signer/): optional, the app leaves the page's work out without it.
     try { execFileSync('sh', [path.join(ROOT, 'ios-signer', 'build.sh')], { stdio: 'inherit', env: { ...process.env, TWINDESK_SIGNER_ANY_IPA: '1' } }); } catch { console.log('note: the iOS signing helper didn’t build'); }
     // An iPhone's screen and input through the USB cable (ios-control/, shared/iosusb.js): optional too.
@@ -72,10 +73,11 @@ async function main() {
   console.log('Staging…');
   fs.rmSync(STAGE, { recursive: true, force: true });
   copy(LIN, path.join(STAGE, 'linux'), (name) => !SKIP.has(name));
+  if (FULL_KVM) require('./stage-kwin')(ROOT, STAGE, copy);
   // Every shared module (a list missed new ones: the app then failed on its first require), and the
   // pages' styles and the call window (phonehub.css, callpop.html).
   for (const name of fs.readdirSync(path.join(ROOT, 'shared'))) {
-    if (name === 'lang' || name === 'web' || name === 'airplay' || (FULL_KVM && name === 'fullkvm') || /\.(js|css|html)$/.test(name)) copy(path.join(ROOT, 'shared', name), path.join(STAGE, 'shared', name));
+    if (name === 'lang' || name === 'gi' || name === 'web' || name === 'airplay' || /\.webp$/.test(name) || (FULL_KVM && name === 'fullkvm') || /\.(js|css|html)$/.test(name)) copy(path.join(ROOT, 'shared', name), path.join(STAGE, 'shared', name));
   }
   if (fs.existsSync(path.join(ROOT, 'tools', 'twindesk-mcp'))) copy(path.join(ROOT, 'tools', 'twindesk-mcp'), path.join(STAGE, 'tools', 'twindesk-mcp'));
   // TwinDesk Web (shared/web/webwire.js): its server pieces, the page a browser loads (web/), and the
@@ -97,11 +99,16 @@ async function main() {
   copy(path.join(ROOT, 'linux-helper', 'bin', 'twindesk-vcam'), path.join(STAGE, 'linux-helper', 'bin', 'twindesk-vcam'));
   // Remote › Real gamepad's writer (gamepad.js).
   copy(path.join(ROOT, 'linux-helper', 'bin', 'twindesk-pad'), path.join(STAGE, 'linux-helper', 'bin', 'twindesk-pad'));
+  // Flick's animation on Wayland (flick-layer.js), where GTK's headers were there to build it.
+  const flick = path.join(ROOT, 'linux-helper', 'bin', 'twindesk-flick');
+  if (fs.existsSync(flick)) copy(flick, path.join(STAGE, 'linux-helper', 'bin', 'twindesk-flick'));
+  else console.log('note: no linux-helper/bin/twindesk-flick — no Flick animation on Wayland (libgtk-3-dev)');
   // A phone: its screen, apps and input go through adb and scrcpy-server (phone-bridge.js).
   if (!fs.existsSync(path.join(LIN, 'vendor', 'scrcpy-server'))) {
     copy(path.join(ROOT, 'mac', 'vendor', 'scrcpy-server'), path.join(STAGE, 'linux', 'vendor', 'scrcpy-server'));
   }
   // Mirroring › Skip adbd: the relay on the phone beside it (native/adb-relay).
+  copy(path.join(ROOT, 'mac', 'vendor', 'twindesk-callsound.jar'), path.join(STAGE, 'linux', 'vendor', 'twindesk-callsound.jar')); // a call's sound (shared/callsound.js)
   if (!fs.existsSync(path.join(LIN, 'vendor', 'twindesk-relay.jar'))) {
     copy(path.join(ROOT, 'mac', 'vendor', 'twindesk-relay.jar'), path.join(STAGE, 'linux', 'vendor', 'twindesk-relay.jar'));
   }
@@ -129,6 +136,10 @@ async function main() {
     homepage: 'https://github.com/InukaAsith/TwinDesk', main: 'linux/main.js', dependencies: pkg.dependencies,
   }, null, 2));
 
+  for (const p of ['linux/app.html', 'linux/mesh/app.html']) require('../../tools/join-scripts').join(STAGE, p); // a window reads a few files, not a hundred
+  const packed = await require('../../tools/make-apppack').make(STAGE);
+  console.log(`app.pack: ${packed.count} modules`); // a start reads one file, not hundreds (shared/apppack.js)
+
   console.log('Packaging…');
   await builder.build({
     targets: builder.Platform.LINUX.createTarget(['AppImage', 'deb'], builder.Arch[ARCH]),
@@ -148,19 +159,28 @@ async function main() {
         synopsis: 'Share mouse, keyboard, clipboard, files and screens with your other computer',
         maintainer: 'inukaasith',
         desktop: { entry: { Name: 'TwinDesk', StartupWMClass: 'TwinDesk', Keywords: 'KVM;mouse;keyboard;clipboard;screen;share;' } },
+        mimeTypes: ['x-scheme-handler/sms', 'x-scheme-handler/tel'], // offered for sms: and tel: links (shared/phonelinks.js)
         artifactName: (FULL_KVM ? 'TwinDesk-FullKVM-' : 'TwinDesk-') + '${version}-${arch}.${ext}',
       },
       deb: {
+        // The Full KVM package gets its own name (#663): both editions were "twindesk", so an APT
+        // repository could not carry both. Each conflicts with and replaces the other, since
+        // both install the same files: installing one takes the other's place, either way round.
+        packageName: FULL_KVM ? 'twindesk-fullkvm' : 'twindesk',
         // Electron's own needs plus what TwinDesk calls: openssl (host certificate), pactl (sound),
         // dbus-monitor (notifications), pkexec (firewall / input access fixes), GIO (the helper's
-        // Bluetooth through BlueZ). Bluetooth and the Wi-Fi it moves to (NetworkManager) are for
-        // devices not on this network: recommended, not needed.
+        // Bluetooth and the Wi-Fi it moves to (NetworkManager) are for devices not on this network:
+        // recommended, not needed. wl-clipboard serves the clipboard on Wayland compositors (GNOME
+        // has its own path): also recommended, not needed. Compositor-specific portals and the SMB
+        // server are suggested so apt doesn't pull a daemon or wrong portal onto every desktop.
         depends: ['libgtk-3-0 | libgtk-3-0t64', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils',
           'libatspi2.0-0 | libatspi2.0-0t64', 'libuuid1', 'libsecret-1-0', 'libxi6', 'libxrandr2', 'libxfixes3',
           'openssl', 'dbus', 'pulseaudio-utils | pipewire-pulse', 'policykit-1 | pkexec', 'libglib2.0-0 | libglib2.0-0t64'],
-        recommends: ['bluez', 'network-manager', ...(ARCH === 'x64' ? [] : ['adb'])],
+        recommends: ['bluez', 'network-manager', 'wl-clipboard', ...(FULL_KVM ? ['python3-gi', 'gstreamer1.0-pipewire', 'gstreamer1.0-plugins-base'] : []), ...(ARCH === 'x64' ? [] : ['adb'])],
         priority: 'optional',
-        fpm: systemFiles,
+        // Through fpm: electron-builder's deb options have no `suggests` (it refuses the whole configuration).
+        fpm: ['--deb-suggests', 'xdg-desktop-portal-wlr', '--deb-suggests', 'samba', '--deb-suggests', 'libgtk-layer-shell0',
+          '--conflicts', FULL_KVM ? 'twindesk' : 'twindesk-fullkvm', '--replaces', FULL_KVM ? 'twindesk' : 'twindesk-fullkvm', ...systemFiles],
       },
     },
   });

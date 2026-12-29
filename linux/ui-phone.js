@@ -30,10 +30,10 @@ UI.tab({
     const wifiBtn = UI.button(I18n.t('Connect with Wi-Fi Direct'), () => api.netWifi(!wifiOn));
     const hotspotBtn = UI.button(I18n.t('Connect with hotspot'), () => { api.netWifi('hotspot'); UI.go('overview'); }); // its name and password there
     // How the mouse and keyboard reach the phone (settings.phone.input; the phone's own toggle too).
-    const via = UI.segmented([
-      { value: 'adb', label: 'ADB', title: I18n.t('Wireless debugging: full control') },
-      { value: 'phone', label: I18n.t('Accessibility'), title: I18n.t('TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth. No developer options') },
-    ], (v) => api.setPhone({ input: v, inputPicked: true })); // picked: no longer automatic
+    const via = UI.pictures([
+      { value: 'adb', pic: 'via-adb', label: 'ADB', title: I18n.t('Wireless debugging: full control') },
+      { value: 'phone', pic: 'via-app', label: I18n.t('Accessibility'), title: I18n.t('TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth. No developer options') },
+    ], (v) => api.setPhone({ input: v, inputPicked: true }), I18n.t('Mouse and keyboard')); // picked: no longer automatic
     // What plays on the phone, on the card's right, while it plays (shared/ui-nowplaying.js).
     const media = UI.nowPlaying();
     const hero = el('div', { class: 'card hero phone-hero' }, [
@@ -109,7 +109,9 @@ UI.tab({
     const viaCard = UI.card('', [viaRow]);
     const rezume = UI.rezumeCard ? UI.rezumeCard() : { el: UI.el('div', { hidden: true }), update() {} }; // the phone's ReZume (shared/ui-rezume.js; not in Multi-device)
     // The phone's apps fill the page; how it connects and its options open from the gear on its card.
+    const awayNote = UI.nearNote ? UI.nearNote('screen') : null; // Screen and control only while I'm near, on the phone (shared/ui-near.js)
     body.append(notConnected);
+    if (awayNote) body.append(awayNote.el);
     UI.gearView(body, { topCard: hero, main: [rezume.el, appsCard, winCard], settings: [viaCard, adbCard, optsCard] });
 
     let appsKey = '';
@@ -122,6 +124,7 @@ UI.tab({
     function render(s) {
       rezume.update(s);
       media.update(s);
+      if (awayNote) awayNote.update(s);
       const ph = s.phone || {};
       const c = ph.connected;
       const info = ph.info || {};

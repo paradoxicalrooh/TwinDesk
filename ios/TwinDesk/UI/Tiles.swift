@@ -14,9 +14,9 @@ struct TileLayout: Equatable {
     var items: [TileItem]
 
     static let key = "overview.tiles"
-    // One row of four; the rest under Edit › Add.
+    // One row of four; the rest under Edit › Add. Only a layout that was changed is kept, so a new default never changes one.
     static let standard = TileLayout(rows: 1, items: [
-        .init(id: "screen", size: "s"), .init(id: "voice", size: "s"), .init(id: "touchpad", size: "s"), .init(id: "photos", size: "s"),
+        .init(id: "screen", size: "s"), .init(id: "voice", size: "s"), .init(id: "touchpad", size: "s"), .init(id: "files", size: "s"),
     ])
 
     static func load(_ store: Store) -> TileLayout {
@@ -96,13 +96,18 @@ struct TileDef {
 struct TilesCard: View {
     @EnvironmentObject var core: Core
     let defs: [TileDef]
-    @State private var layout = TileLayout.standard
-    @State private var loaded = false
+    @State private var layout: TileLayout
     @State private var editing = false
     @State private var sel: String?
     @State private var width: CGFloat = 340 // the card's inside, measured
     private let gap: CGFloat = 10
     private static let anim = Animation.easeInOut(duration: 0.2)
+
+    // As saved from its first frame (as Home's deck, Home.swift).
+    init(defs: [TileDef]) {
+        self.defs = defs
+        _layout = State(initialValue: TileLayout.load(Core.shared.store))
+    }
 
     private var byId: [String: TileDef] { Dictionary(defs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 
@@ -112,14 +117,17 @@ struct TilesCard: View {
         let shown = auto + layout.items.filter { byId[$0.id].map { editing || $0.has } ?? false }
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(tr("Quick actions")).font(.headline)
+                Text(tr("Quick actions")).font(.headline).padding(.leading, 6)
                 Spacer()
                 Button(editing ? tr("Done") : tr("Edit")) { withAnimation(Self.anim) { editing.toggle(); sel = nil } }
                     .font(.subheadline.weight(editing ? .semibold : .regular))
             }
-            let cell = min(120, (width - gap * 3) / 4)
+            // Four across; two in a narrow card (half an iPhone), the rest a swipe away.
+            let cell = max(40, min(120, width < 250 ? (width - gap) / 2 : (width - gap * 3) / 4))
             let placed = TileLayout.pack(shown, rows: layout.rows)
             let cols = placed.map { $0.col + $0.w }.max() ?? 0
+            // Few enough to all be in sight: they share the whole width.
+            let across = cols > 0 ? max(cell, min(cell * 2.4, (width - gap * CGFloat(cols - 1)) / CGFloat(cols))) : cell
             Group {
                 if placed.isEmpty {
                     Text(editing ? tr("Add quick actions below.") : tr("No quick actions. Tap Edit to add some.")).font(.footnote).foregroundStyle(.secondary)
@@ -127,9 +135,9 @@ struct TilesCard: View {
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         ZStack(alignment: .topLeading) {
-                            Color.clear.frame(width: cell * CGFloat(cols) + gap * CGFloat(max(0, cols - 1)), height: cell * CGFloat(layout.rows) + gap * CGFloat(layout.rows - 1))
+                            Color.clear.frame(width: across * CGFloat(cols) + gap * CGFloat(max(0, cols - 1)), height: cell * CGFloat(layout.rows) + gap * CGFloat(layout.rows - 1))
                             ForEach(placed, id: \.item.id) { p in
-                                if let d = byId[p.item.id] { tile(d, p, cell) }
+                                if let d = byId[p.item.id] { tile(d, p, cell, across) }
                             }
                         }
                         .padding(6) // room for the − badges
@@ -140,19 +148,17 @@ struct TilesCard: View {
             }
             .frame(maxWidth: .infinity)
             .background(GeometryReader { g in
-                Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { w in width = w }
+                Color.clear.onAppear { atOnce { width = g.size.width } }.onChange(of: g.size.width) { w in atOnce { width = w } }
             })
-            if editing { editor }
+            if editing { editor.glassCard() }
         }
-        .glassCard()
-        .onAppear { if !loaded { layout = TileLayout.load(core.store); loaded = true } }
     }
 
     private func set(_ l: TileLayout) { layout = l; l.save(core.store) }
 
     @ViewBuilder
-    private func tile(_ d: TileDef, _ p: TileLayout.Placed, _ cell: CGFloat) -> some View {
-        let w = cell * CGFloat(p.w) + gap * CGFloat(p.w - 1)
+    private func tile(_ d: TileDef, _ p: TileLayout.Placed, _ cell: CGFloat, _ across: CGFloat) -> some View {
+        let w = across * CGFloat(p.w) + gap * CGFloat(p.w - 1)
         let h = cell * CGFloat(p.h) + gap * CGFloat(p.h - 1)
         let dim = d.has ? 1.0 : 0.4
         Button {
@@ -191,8 +197,8 @@ struct TilesCard: View {
             .foregroundStyle(d.on ? Color.white : Color.primary)
             .opacity(dim)
             .frame(width: w, height: h)
-            .background(d.on ? TDColor.accent : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(TDColor.accent, lineWidth: sel == d.id ? 2 : 0))
+            .background(d.on ? TDColor.accent : TDColor.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(TDColor.accent, lineWidth: sel == d.id ? 2 : 0))
         }
         .buttonStyle(.plain)
         .hoverLift()
@@ -207,7 +213,7 @@ struct TilesCard: View {
                 .accessibilityLabel(tr("Remove {label}", ["label": d.label]))
             }
         }
-        .offset(x: (cell + gap) * CGFloat(p.col), y: (cell + gap) * CGFloat(p.row))
+        .offset(x: (across + gap) * CGFloat(p.col), y: (cell + gap) * CGFloat(p.row))
     }
 
     private func badge(_ d: TileDef, _ size: CGFloat) -> some View {
@@ -229,7 +235,6 @@ struct TilesCard: View {
     // Rows; the selected tile's place and size; the rest, to add; Reset.
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Divider()
             HStack {
                 Text(tr("Rows"))
                 Spacer()
@@ -254,7 +259,7 @@ struct TilesCard: View {
                         Text(tr("Small")).tag("s"); Text(tr("Wide")).tag("w")
                         if layout.rows >= 2 { Text(tr("Large")).tag("b") }
                     }
-                    .pickerStyle(.segmented).frame(width: layout.rows >= 2 ? 210 : 150)
+                    .pickerStyle(.segmented).frame(maxWidth: layout.rows >= 2 ? 210 : 150)
                 }
             } else {
                 Text(tr("Tap a quick action to move or resize it, or − to remove it.")).font(.footnote).foregroundStyle(.secondary)
@@ -262,7 +267,7 @@ struct TilesCard: View {
             let rest = defs.filter { d in d.has && !d.id.hasPrefix("auto.") && !d.id.hasPrefix("deck:") && !layout.items.contains { $0.id == d.id } }
             if !rest.isEmpty {
                 Text(tr("Add")).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: width < 250 ? 100 : 150), spacing: 8)], alignment: .leading, spacing: 8) {
                     ForEach(rest, id: \.id) { d in
                         Button {
                             withAnimation(Self.anim) { set(TileLayout(rows: layout.rows, items: layout.items + [TileItem(id: d.id, size: "s")])); sel = d.id }

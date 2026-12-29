@@ -247,6 +247,14 @@ const start = (p, a, b) => {
   assert.ok(!tabs.titleMatches('Example Domain Two - Google Chrome', 'Example Domain'));
   assert.deepStrictEqual(tabs.splitTitle('Inbox - Personal - Microsoft\u200b Edge'), { page: 'Inbox', app: 'Microsoft Edge' });
   assert.deepStrictEqual(tabs.splitTitle('report - Word'), { page: 'report', app: 'Word' });
+  // a file's name in a title: on its own, as a full path's last part (Notepad++ shows the path),
+  // and after a longer name it sits inside; never inside another name alone
+  assert.ok(tabs.titleShows('notes.txt - Editor', 'notes.txt'));
+  assert.ok(tabs.titleShows('C:\\Users\\me\\notes.txt - Notepad++', 'notes.txt'));
+  assert.ok(tabs.titleShows('/home/me/report.pdf - Editor', 'report.pdf'));
+  assert.ok(tabs.titleShows('mynotes.txt - notes - Editor', 'notes'));
+  assert.ok(!tabs.titleShows('mynotes.txt - Editor', 'notes.txt'));
+  assert.ok(!tabs.titleShows('notes.txt.bak - Editor', 'notes.txt'));
   // mozLz4: literals only, then a match that repeats them
   const lit = Buffer.from('abcd');
   const block = Buffer.concat([Buffer.from([0x44]), lit, Buffer.from([4, 0]), Buffer.from([0x00])]); // 4 literals, offset 4, length 4+4
@@ -446,6 +454,39 @@ const start = (p, a, b) => {
     const before = p.sent.a.length;
     b.apply();
     assert.strictEqual(p.sent.a.filter((m, i) => i >= before && m.t === 'rz.policy').length, 0, 'no back and forth');
+  }
+
+  // ---- the shortcut that sends what's in front (#430) ----
+  {
+    assert.deepStrictEqual(['Alt+X', 'X', 'Alt+X+Y', 5].map((hotkey) => normalize({ hotkey }).hotkey), ['Alt+X', '', '', '']);
+    const p = pair();
+    const reg = new Map();
+    let free = true;
+    const a = side(p.link.a, { shortcuts: () => ({ register: (k, fn) => free && !!reg.set(k, fn), unregister: (k) => reg.delete(k) }) });
+    const b = side(p.link.b);
+    a.c.hotkey = 'Alt+X';
+    a.apply();
+    assert.strictEqual(reg.size, 0, 'nothing connected: not held');
+    start(p, a, b);
+    assert.deepStrictEqual([...reg.keys()], ['Alt+X']);
+    a.now = { kind: 'web', url: 'https://example.com/front', title: 'Front', app: 'chrome.exe', appName: 'Chrome' };
+    assert.strictEqual(await a.sendFront(), true);
+    assert.ok(p.sent.a.some((m) => m.t === 'rz.offer' && m.push && m.url === 'https://example.com/front'), 'sent at once');
+    const n = p.sent.a.length;
+    a.now = null;
+    now += 1000;
+    assert.strictEqual(await a.sendFront(), false, 'nothing in front: not the last page again');
+    assert.strictEqual(p.sent.a.length, n);
+    a.c.hotkey = 'Alt+Z';
+    free = false;
+    a.apply();
+    assert.ok(reg.size === 0 && a.view.hotkeyError === 'taken');
+    free = true;
+    a.apply();
+    assert.ok(reg.has('Alt+Z') && !a.view.hotkeyError);
+    p.bus.up = false;
+    p.bus.a.emit('closed');
+    assert.strictEqual(reg.size, 0, 'the session ended: let go');
   }
 
   console.log('rezume ok');

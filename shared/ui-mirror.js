@@ -31,13 +31,13 @@
     icon: 'phone',
     color: 'linear-gradient(#64d2ff, #0a84ff)',
     desc: tr('The phone’s screen in a window, with touch, mouse and keyboard.'),
-    for: ['android'], // an iPhone's or iPad's: shared/ui-ios-screen.js
+    for: ['android', 'tv'], // an iPhone's or iPad's: shared/ui-ios-screen.js
     hidden: (s) => !isPhone(s),
     build(body) {
       const { el, api } = UI;
       // Auto, Full (ADB) or Limited (Native: settings.phone.mirror 'auto' | 'adb' | 'native'): the bridge says which it is now.
       const adb = needAdb(tr('Mirroring in Full (ADB) needs it. Set it up once on the Connection page, or choose Limited.'), (s) => ((s.phone || {}).bridge || {}).mirror !== 'native');
-      const mode = UI.segmented([{ value: 'auto', label: tr('Auto') }, { value: 'adb', label: tr('Full (ADB)') }, { value: 'native', label: tr('Limited') }], (v) => api.setPhone({ mirror: v }));
+      const mode = UI.segmented([{ value: 'auto', icon: 'refresh', label: tr('Auto') }, { value: 'adb', icon: 'terminal', label: tr('Full (ADB)') }, { value: 'native', icon: 'phone', label: tr('Limited') }], (v) => api.setPhone({ mirror: v }));
       const modeRow = UI.row(tr('Show the screen through'), '', [mode.el]);
       const showBtn = UI.button(tr('Show Phone Screen'), () => api.phoneScreen(true), 'primary');
       const showRow = UI.row(tr('Phone screen'), tr('Opens in its own window. Close it any time; the phone keeps running.'), [showBtn]);
@@ -57,8 +57,9 @@
       // by default: adb's forward as before), and the encoder's low-latency profile (settings.phone.lowLatency).
       const direct = UI.switch((v) => api.setPhone({ direct: v }), { label: tr('Skip adbd') });
       const lowLatency = UI.switch((v) => api.setPhone({ lowLatency: v }), { label: tr('Low latency') });
+      const soundRow = UI.row(tr('Play phone sound here'), tr('Android 11 or later'), [sound]);
       const rows = [
-        UI.row(tr('Play phone sound here'), tr('Android 11 or later'), [sound]),
+        soundRow,
         UI.row(tr('Picture quality'), tr('For the phone screen and app windows'), [quality]),
         UI.row(tr('Skip adbd'), tr('Over Wi-Fi, the picture, sound and input go straight to this computer, encrypted, instead of through wireless debugging. Falls back on its own if the phone can’t be reached'), [direct]),
         UI.row(tr('Low latency'), tr('The phone’s encoder sends each frame as soon as it’s ready. Some phones ignore it'), [lowLatency]),
@@ -70,7 +71,7 @@
         controls = UI.switch((v) => api.setPhone({ controls: v ? 'side' : 'top' }), { label: tr('Side panel') });
         rows.push(UI.row(tr('Side panel'), tr('All the buttons down the right of each phone window: volume, rotate, screenshot and more. Off: Back, Home, Recents and Notifications in the title bar.'), [controls]));
       }
-      let enterSends = null, enterAll = null, enterAllRow = null, arrowSwipe = null, hover = null;
+      let enterSends = null, enterAll = null, enterAllRow = null, arrowSwipe = null, hover = null, hopWake = null;
       {
         enterSends = UI.switch((v) => api.setPhone({ enterSends: v }), { label: tr('{key} sends messages', { key: mac ? 'Return' : 'Enter' }) });
         rows.push(UI.row(tr('{key} sends messages', { key: mac ? 'Return' : 'Enter' }), tr('In WhatsApp, Instagram and Telegram. {shortcut} adds a new line.', { shortcut: mac ? '⇧Return' : 'Shift+Enter' }), [enterSends]));
@@ -80,6 +81,8 @@
         rows.push(enterAllRow);
         arrowSwipe = UI.switch((v) => api.setPhone({ arrowSwipe: v }), { label: tr('Arrow keys swipe') });
         rows.push(UI.row(tr('Arrow keys swipe'), tr('Up and down through feeds and Shorts, left and right through pages. Off: arrows move the text cursor.'), [arrowSwipe]));
+        hopWake = UI.switch((v) => api.setPhone({ hopWake: v }), { label: tr('Wake the phone when the cursor reaches it') });
+        rows.push(UI.row(tr('Wake the phone when the cursor reaches it'), tr('If it’s locked, its PIN pad opens too: type the PIN or password here and press {key}. It isn’t saved.', { key: mac ? 'Return' : 'Enter' }), [hopWake]));
         hover = UI.switch((v) => api.setPhone({ hover: v }), { label: tr('Mouse hover') });
         rows.push(UI.row(tr('Mouse hover'), tr('Apps on the phone see the pointer pass over them, as with a mouse plugged in. Off: only clicks and drags reach the phone.'), [hover]));
       }
@@ -102,7 +105,12 @@
       const optsCard = UI.card(tr('Phone windows'), rows);
       const kbRow = UI.row(tr('Mouse and keyboard'), tr('Push the pointer past the screen edge to use the phone.'), [UI.button(tr('Mouse Settings'), () => UI.go('cursor'), 'small')]);
 
-      body.append(UI.card('', [modeRow]), adb.el, UI.card('', pickRow ? [pickRow, showRow] : [showRow]), winCard, UI.card('', [kbRow]), optsCard); // the settings last
+      // Unlock the phone with this computer's Touch ID or Windows Hello (shared/phonekey.js): off until turned on.
+      const how = mac ? tr('Touch ID') : tr('Windows Hello');
+      const finger = UI.switch((v) => api.setPhone({ fingerUnlock: v }), { label: tr('Unlock with a fingerprint') });
+      const fingerRow = UI.row(tr('Unlock with a fingerprint'), '', [finger]);
+      const fingerCard = UI.card(tr('Unlock'), [fingerRow]);
+      body.append(UI.card('', [modeRow]), adb.el, UI.card('', pickRow ? [pickRow, showRow] : [showRow]), winCard, UI.card('', [kbRow]), fingerCard, optsCard); // the settings last
 
       let winKey = '';
       return (s) => {
@@ -115,18 +123,36 @@
           pick.options(list.map((p) => ({ value: p.id, label: p.name || p.id })));
           if (ph.activeId) pick.set(ph.activeId);
         }
+        const tv = !!(UI.isTv && UI.isTv(s));
         const native = br.mirror === 'native';
         mode.set(br.mirrorMode || (native ? 'native' : 'adb'));
         const ready = br.state === 'ready';
-        const name = (ph.connected && ph.connected.name) || tr('the phone');
+        const name = (ph.connected && ph.connected.name) || tr(tv ? 'the TV' : 'the phone');
+        showBtn.textContent = tr(tv ? 'Show TV Screen' : 'Show Phone Screen');
+        soundRow.hidden = tv;
         modeRow.setHint(br.mirrorMode === 'native' && !br.nativeMirror ? tr('Update TwinDesk on {phone} to share its screen without wireless debugging', { phone: name })
           : br.mirrorMode === 'auto' ? (native ? tr('Auto: Limited until wireless debugging is set up') : tr('Auto: Full (ADB), wireless debugging is ready'))
             : native ? tr('Limited: {phone} shares its screen itself. Tap Start there each time. Touch and typing need the full app’s Accessibility; no dragging in steps, hover or pinch', { phone: name })
               : tr('Full (ADB): through wireless debugging, with full touch, keys and sound') + (ready ? '' : tr(' (not set up yet)')));
         showBtn.disabled = native ? !br.nativeMirror || UI.onBle(s) : !ready;
         showRow.setHint(native && UI.onBle(s) ? tr('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: name })
-          : tr('Opens in its own window. Close it any time; the phone keeps running.'));
+          : tr(tv ? 'Opens in its own window. Close it any time; the TV keeps running.' : 'Opens in its own window. Close it any time; the phone keeps running.'));
         const st = ph.settings || {};
+        const fg = br.finger;
+        fingerCard.hidden = !fg;
+        if (fg) {
+          finger.set(fg.on);
+          finger.disable(!fg.can && !fg.on);
+          fingerRow.setHint(!fg.can ? (mac ? tr('Set up Touch ID on this Mac first') : tr('Set up Windows Hello on this PC first'))
+            : !fg.on ? tr('{how} opens the phone’s screen lock: with Unlock, or when the cursor reaches it', { how })
+              : !fg.phoneKnows ? tr('Update TwinDesk on {phone}', { phone: name })
+                : fg.busy ? tr('Confirm with {how}…', { how })
+                  : !fg.phoneOn ? tr('On {phone}, open TwinDesk › General › Unlock and turn it on there', { phone: name })
+                    : !fg.set ? tr('On {phone}, open TwinDesk › General › Unlock and add this computer', { phone: name })
+                      : !fg.access ? tr('Turn on TwinDesk in Accessibility on {phone}', { phone: name })
+                        : !fg.local ? tr('Only on the same network, the USB cable or Bluetooth')
+                          : tr('{how} unlocks {phone}. Both show the code {code}', { how, phone: name, code: fg.code }));
+        }
         sound.set(!!st.sound);
         quality.set(String(st.bitrateMbps || 8));
         direct.set(!!st.direct);
@@ -135,6 +161,7 @@
         if (enterSends) enterSends.set(st.enterSends !== false);
         if (enterAll) { enterAll.set(st.enterAll === true); enterAllRow.hidden = st.enterSends === false; }
         if (arrowSwipe) arrowSwipe.set(st.arrowSwipe === true);
+        if (hopWake) hopWake.set(st.hopWake !== false);
         if (hover) hover.set(st.hover !== false);
         if (keepOff) keepOff.set(st.keepPanelOff === true);
         const wins = br.windows || [];
@@ -176,37 +203,56 @@
       const grid = el('div', { class: 'app-grid' });
       const note = UI.note('info', '');
       search.oninput = () => { key = ''; UI.state && render(UI.state); };
-      const menuWord = mac ? 'add it to the Dock' : linux ? '' : 'pin it to Start';
+      // Its other profiles' apps, an app's menu, Manage… and the lists of its states (shared/ui-papps.js).
+      // Made once the page is on the screen, so it opens as fast as it did without them.
+      let more = null;
+      const gridCard = el('div', { class: 'card' }, [grid]);
+      if (UI.phoneAppsMore && UI.popMenu && api.phoneApps) {
+        requestAnimationFrame(() => setTimeout(() => {
+          more = UI.phoneAppsMore({ redraw: () => { key = ''; UI.state && render(UI.state); } });
+          search.after(more.bar);
+          note.after(more.note);
+          gridCard.after(more.list, more.card);
+          more.menus(grid, '.app-tile');
+          if (UI.state) render(UI.state); // the tiles stay as they are
+        }, 0));
+      }
       // Install Apps (shared/apkinstall.js): .apk files from here, over ADB; only while it's ready.
-      const installBtn = api.phoneInstallApps ? UI.button(tr('+ Install Apps'), () => api.phoneInstallApps(), 'small') : null;
+      const installBtn = api.phoneInstallApps ? UI.button(tr('Install Apps'), () => api.phoneInstallApps(), 'small') : null;
       if (installBtn) installBtn.title = tr('Install Android apps (.apk) from {computer} on the phone', { computer: here });
-      body.append(adb.el, el('div', { class: 'papps-bar' }, installBtn ? [search, count, installBtn] : [search, count]), note, el('div', { class: 'card' }, [grid]));
+      const share = UI.appsShare ? UI.appsShare({ compact: true }) : null; // this computer's apps on the phone (shared/ui-apps-share.js)
+      if (share) body.append(share.el);
+      body.append(adb.el, el('div', { class: 'papps-bar' }, [search, count, installBtn].filter(Boolean)), note, gridCard);
 
       let key = '';
       function render(s) {
+        if (share) share.update(s);
         adb.update(s);
         const ph = s.phone || {};
         const ready = (ph.bridge || {}).state === 'ready';
-        const apps = (UI.phoneAssets && UI.phoneAssets.apps) || [];
+        const own = (UI.phoneAssets && UI.phoneAssets.apps) || [];
         const term = search.value.trim().toLowerCase();
+        if (more) more.update(s, term);
+        const apps = more ? more.apps(own) : own;
+        gridCard.hidden = !!more && more.view !== 'apps';
         const shown = term ? apps.filter((a) => a.name.toLowerCase().includes(term)) : apps;
-        count.textContent = apps.length ? tr(term ? '{shown} of {total}' : '{total} apps', { shown: shown.length, total: apps.length }) : '';
+        count.textContent = apps.length && !gridCard.hidden ? tr(term ? '{shown} of {total}' : '{total} apps', { shown: shown.length, total: apps.length }) : '';
         const inst = (ph.bridge || {}).appInstall;
         const busy = !!(inst && inst.state === 'installing');
         if (installBtn) {
           installBtn.hidden = !ready;
           installBtn.disabled = busy;
-          installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('+ Install Apps');
+          installBtn.textContent = busy ? (inst.total > 1 ? tr('Installing {done} of {total}…', { done: inst.done + 1, total: inst.total }) : tr('Installing…')) : tr('Install Apps');
         }
         note.set(ready && !apps.length ? tr('Loading the phone’s apps…') : '');
-        const k = JSON.stringify([shown.length, term, ph.assets, ready]);
+        const k = JSON.stringify([shown.length, term, ph.assets, ready, more ? more.stamp : 'apps:0']);
         if (k === key) return;
         key = k;
         grid.replaceChildren(...shown.slice(0, 400).map((a) => {
-          const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
-          b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
-          if (api.phoneAppMenu && menuWord) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ id: a.id, name: a.name }); };
-          return b;
+          const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr('Open {app}', { app: more ? more.title(a) : a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
+          b.onclick = () => api.phoneOpenApp({ id: a.id, name: more ? more.title(a) : a.name });
+          b.app = a; // for its menu
+          return more ? more.tile(b, a) : b;
         }));
       }
       return render;

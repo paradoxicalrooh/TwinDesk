@@ -17,6 +17,8 @@ using System.Windows.Forms;
 // The name Windows shows for this process: Location's prompt and its list of apps, Task Manager.
 [assembly: AssemblyTitle("TwinDesk")]
 [assembly: AssemblyProduct("TwinDesk")]
+[assembly: AssemblyDescription("Keyboard, mouse, display and clipboard for TwinDesk (github.com/InukaAsith/TwinDesk)")]
+[assembly: AssemblyCopyright("Copyright (C) 2026 inukaasith. GPL-3.0")]
 
 namespace MacShare
 {
@@ -39,6 +41,7 @@ namespace MacShare
         static int Main(string[] args)
         {
             if (args.Length == 3 && args[0] == "--add-root-device") return Display.AddRootDevice(args[1], args[2]); // elevated, scripts\vdd-install.ps1
+            if (args.Length == 3 && args[0] == "--desk-move") return Desks.MoveHere(long.Parse(args[1]), uint.Parse(args[2])); // one window, then gone (Desks.cs)
 #if FULLKVM
             if (args.Length >= 1 && args[0] == "--agent") Agent.Start(); // before any window or hook (Agent.cs)
 #endif
@@ -89,9 +92,9 @@ namespace MacShare
 #endif
             if (!agent) UsbWatch.Init(Emit); // USB plug/unplug events for adb phones (UsbWatch.cs)
             HideCursor.PrepareRecovery();
+            if (agent) { HideCursor.Unguarded = true; HideCursor.AsSystem = true; } // no guard for the agent, as before; as SYSTEM it restores the user's cursor scheme itself (#662)
             HideCursor.RecoverIfAlone();
-            if (agent) HideCursor.Unguarded = true; // no guard process for the agent, as before
-            else StartCursorGuard();
+            if (!agent) StartCursorGuard();
             HideCursor.WaitForGuard();
             capture.Start();
             capture.Flash = new Flash();
@@ -104,6 +107,7 @@ namespace MacShare
             {
                 dragRelay = new DragRelay(localEdge, Emit);
                 dropEdge = new DropEdge(dragRelay);
+                dropEdge.Emit = Emit;
             }
             if (!agent) { try { clipWatch = new ClipWatch(Emit); } catch (Exception) { /* no clipboard events: clip.js polls */ } }
             if (!agent) Notifs.Emit = Emit; // // file drags across the edge (shown only while dragging)
@@ -328,6 +332,8 @@ namespace MacShare
 #endif
                         capture.ResistancePx = Json.Num(c, "resistancePx", 120);
                         capture.CooldownMs = (int)Json.Num(c, "cooldownMs", 250);
+                        capture.ArrivalGuardMs = (int)Json.Num(c, "arrivalGuardMs", 500);
+                        capture.ArrivalGuardPx = (int)Json.Num(c, "arrivalGuardPx", 8);
                         capture.DwellMs = (int)Json.Num(c, "dwellMs", 150);
                         capture.EdgeZones = Capture.ParseZones(Json.Str(c, "zones", null));
                         capture.HotkeyVks = HotkeyVks(Json.Str(c, "hotkey", "AltRight"));
@@ -338,12 +344,16 @@ namespace MacShare
                         capture.DeadmanMs = (int)Json.Num(c, "deadmanMs", 1500);
                         capture.DoubleTapMs = (int)Json.Num(c, "doubleTapMs", 400);
                         capture.Gestures = Json.Bool(c, "gestures", true);
+                        capture.Flash.GlowOn = Json.Bool(c, "flash", true); // Mouse › Crossing animation
                         Shake.Home.SetLevel(Json.Str(c, "shake", "normal")); // Mouse › Shake strength (Shake.cs)
                         capture.CrossingModifier = Json.Str(c, "crossingModifier", "");
                         capture.StayFullscreen = Json.Bool(c, "stayFullscreen", false); // #373 (FullscreenGuard.cs)
                         capture.Emergency = new EmergencyShortcut(Json.Str(c, "emergencyKeys", EmergencyShortcut.Fallback));
                         break;
+                    case "crossAnim": capture.Flash.SetAnim(Json.Obj(c, "anim")); break; // a plugin's (shared/crossanim.js), null: ours
+                    case "crossAnimPlay": capture.Flash.Play(new Point((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0)), Json.Str(c, "side", null), Json.Bool(c, "leaving", true)); break; // its preview
                     case "crossingWatch": capture.WatchCrossingFlags(); break; // hold-to-cross (Crossing.cs)
+                    case "flickSides": if (dropEdge != null) dropEdge.FlickSides = Json.Strs(c, "sides") ?? new List<string>(); break; // DropEdge.cs
                     case "dragStrip": if (dragRelay != null) dragRelay.Update(c); break; // Full KVM: the service's capture (DragRelay.cs)
                     case "dragHold": capture.HoldReturn = Json.Bool(c, "on", false); break; // Full KVM: a drag on the way back, caught by the user's helper
                     case "unswallow": c["held"] = capture.Unswallow((int)Json.Num(c, "button", 0)); break; // Full KVM: a drag that came home starts in the user's helper (dragStart home, dragLocal): its button's release must reach it; held false: already let go
@@ -429,10 +439,13 @@ namespace MacShare
                     case "wifiLowLatency": c["applied"] = Wlan.Set(Json.Bool(c, "on", false)); break; // Wlan.cs: media streaming mode, no background scans
                     case "displayExtend": c["changed"] = Display.ExtendIfDuplicated(Json.Str(c, "monitor", "")); break;
                     // PC apps on the Mac
-                    case "windows": Async(c, delegate (Dictionary<string, object> r) { r["windows"] = AppWindows.List(); }); return;
+                    case "windows": Async(c, delegate (Dictionary<string, object> r) { r["windows"] = AppWindows.List(Json.Bool(c, "iconic", false)); }); return;
+                    case "sysWatch": // plugins' events, told by Windows (SysWatch.cs)
+                        SysWatch.Set(Json.Str(c, "who", ""), Json.Bool(c, "on", false), Emit);
+                        break;
                     // The Deck (DeckSys.cs): sound devices, Bluetooth, brightness, windows, lock and sleep, apps
                     case "deckAudio": case "deckAudioDefault": case "deckVolume": case "deckBt": case "deckBtRadio": case "deckBtConnect":
-                    case "deckBright": case "deckBrightSet": case "deckWinFront": case "deckMinWins": case "deckWinFrame": case "deckWinOp": case "deckSys":
+                    case "deckBright": case "deckBrightSet": case "deckWinFront": case "deckMinWins": case "deckDesks": case "deckDeskMove": case "deckDragWatch": case "deckWinFrame": case "deckWinOp": case "deckSys":
                     case "deckState": case "deckApps": case "deckAppOpen": case "deckMix": case "deckMixSet": case "deckMedia": case "deckMediaCtl":
                         {
                             string dc = cmd;
@@ -446,6 +459,9 @@ namespace MacShare
                             Async(c, delegate (Dictionary<string, object> r) { Hello.Dispatch(hc, c, r); });
                             return;
                         }
+                    case "screenStill": // Flick's animation bends it (Still.cs)
+                        Async(c, delegate (Dictionary<string, object> r) { r["image"] = Still.Take((int)Json.Num(c, "x", 0), (int)Json.Num(c, "y", 0), (int)Json.Num(c, "width", 0), (int)Json.Num(c, "height", 0)); });
+                        return;
                     case "icons":
                         System.Collections.IList paths = c.ContainsKey("paths") ? c["paths"] as System.Collections.IList : null;
                         int size = (int)Json.Num(c, "size", 256);
@@ -601,6 +617,7 @@ namespace MacShare
                         c["layout"] = Keys.Layout();
                         c["shift"] = Keys.Layout(true);
                         c["type"] = true;
+                        c["letters"] = Keys.Letters();
                         c["im"] = InputMethods.Current(); // typing with an input method: its language
                         break;
                     case "selectInput": // an input method of the other computer's language ({lang}), or back to ours ({restore}); in line: keys after it go to it
@@ -638,6 +655,7 @@ namespace MacShare
             if (cmd == "displays") reply["displays"] = c["displays"];
             if (cmd == "caps" && c.ContainsKey("on")) reply["on"] = c["on"];
             if (cmd == "caps" && c.ContainsKey("num")) reply["num"] = c["num"];
+            if (cmd == "portalCapabilities") reply["version"] = c["version"]; // without it main reads 0 and says to update (#461)
             if (cmd == "lane" && c.ContainsKey("port")) reply["port"] = c["port"];
             if (cmd == "lane" && c.ContainsKey("port") && c.ContainsKey("lane")) reply["lane"] = c["lane"]; // a device lane (#273): an older helper never says it
             if (cmd == "usbWatch" && c.ContainsKey("present")) reply["present"] = c["present"];
@@ -646,7 +664,7 @@ namespace MacShare
             if (cmd == "folderAt") { reply["path"] = c["path"]; reply["desktop"] = c["desktop"]; }
             if (cmd == "keyLayout")
             {
-                reply["layout"] = c["layout"]; reply["shift"] = c["shift"]; reply["type"] = c["type"]; reply["selectInput"] = true;
+                reply["layout"] = c["layout"]; reply["shift"] = c["shift"]; reply["type"] = c["type"]; reply["letters"] = c["letters"]; reply["selectInput"] = true;
                 if (c["im"] != null) reply["im"] = c["im"];
             }
             if (cmd == "selectInput" && c.ContainsKey("found")) reply["found"] = c["found"];

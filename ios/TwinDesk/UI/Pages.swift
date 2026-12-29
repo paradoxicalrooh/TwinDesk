@@ -28,7 +28,7 @@ struct ReceiveScreenView: View {
 
                 // The same setting as Share screen › Resolution on the computer (pair.sync "res"): either side changes both.
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(tr("Resolution")).font(.headline)
+                    CardHeader(symbol: "aspectratio.fill", color: TDColor.accent, title: tr("Resolution"))
                     Picker(tr("Resolution"), selection: Binding<Int>(get: { _ = core.tick; return Int(core.sync.value("res")) ?? 1080 },
                                                                        set: { core.sync.setValue("res", $0 as Any) })) {
                         Text("1080p").tag(1080)
@@ -43,7 +43,7 @@ struct ReceiveScreenView: View {
                 .glassCard()
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(tr("Touch")).font(.headline)
+                    CardHeader(symbol: "hand.tap.fill", color: .orange, title: tr("Touch"))
                     Picker(tr("Touch"), selection: Binding(get: { core.screen.touchpad }, set: { core.screen.setOpt("screen.touchpad", $0) })) {
                         Text(tr("Touch screen")).tag(false)
                         Text(tr("Touchpad")).tag(true)
@@ -54,13 +54,28 @@ struct ReceiveScreenView: View {
                          : tr("The pointer follows your finger: tap to click, drag to drag, touch and hold to right-click, and scroll with two fingers."))
                         .font(.caption).foregroundStyle(.secondary)
                     Divider()
-                    ToggleRow(title: tr("Apple Pencil as a pen"), detail: tr("Pressure, tilt and eraser, as a drawing tablet on the computer. When off, Apple Pencil acts as a mouse"), on: opt("screen.pen", true))
+                    ToggleRow(symbol: "pencil.tip", color: Color(red: 0.37, green: 0.36, blue: 0.9), title: tr("Apple Pencil as a pen"), detail: tr("Pressure, tilt and eraser, as a drawing tablet on the computer. When off, Apple Pencil acts as a mouse"), on: opt("screen.pen", true))
                     Divider()
-                    ToggleRow(title: tr("Fast writing"), detail: tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), on: opt("screen.penFast", false))
+                    ToggleRow(symbol: "scribble.variable", color: Color(red: 0.19, green: 0.69, blue: 0.78), title: tr("Fast writing"), detail: tr("Lines reach the computer a little sooner but can lose points along the way. Leave off for smooth drawing and handwriting"), on: opt("screen.penFast", false))
                     Divider()
-                    ToggleRow(title: tr("Play the computer’s sound"), detail: tr("Along with the screen"), on: opt("screen.sound", false))
+                    ToggleRow(symbol: "speaker.wave.2.fill", color: Page.audio.color, title: tr("Play the computer’s sound"), detail: tr("Along with the screen"), on: opt("screen.sound", false))
                     Divider()
-                    ToggleRow(title: tr("Smooth"), detail: tr("Smoother playback with about one frame of added delay"), on: opt("screen.smooth", false))
+                    ToggleRow(symbol: "film.fill", color: Color(red: 0.69, green: 0.32, blue: 0.87), title: tr("Smooth"), detail: tr("Smoother playback with about one frame of added delay"), on: opt("screen.smooth", false))
+                }
+                .glassCard()
+                VStack(alignment: .leading, spacing: 12) {
+                    CardHeader(symbol: "gamecontroller.fill", color: Page.remote.color, title: tr("Gamepad"))
+                    ToggleRow(title: tr("On-screen gamepad"), detail: tr("Your Remote gamepad, with its layout and keys, over the computer’s screen"),
+                              on: Binding(get: { _ = core.tick; return core.remote.overScreen }, set: { core.remote.setOverScreen($0) }))
+                    if core.remote.overScreen {
+                        Divider()
+                        HStack {
+                            Text(tr("Opacity"))
+                            Slider(value: Binding<Double>(get: { _ = core.tick; return Double(core.remote.overOpacity) }, set: { core.remote.setOverOpacity(Int($0)) }), in: 10...100, step: 5)
+                                .accessibilityLabel(tr("Opacity"))
+                            Text(verbatim: "\(core.remote.overOpacity)%").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
                 }
                 .glassCard()
             } right: {
@@ -107,11 +122,14 @@ struct ViewerScreen: View {
     // now) and Screenshot (the picture, into Photos).
     @AppStorage("viewer.autoRotate") private var autoRotate = true
     @State private var note: String?
+    // The On-screen gamepad (Receive screen's switch): the Remote's page over the picture, made only while it shows.
+    @State private var pad: WebHost?
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             if let h = host { WebPageView(host: h).ignoresSafeArea() }
+            if let p = pad { WebPageView(host: p).ignoresSafeArea() }
             if let n = note {
                 Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.black.opacity(0.7), in: Capsule()).padding(.top, 80).transition(.opacity)
@@ -130,17 +148,44 @@ struct ViewerScreen: View {
             host = h
             core.screen.attach(h)
             if !autoRotate { Orientation.lockAsNow() }
+            if core.remote.overScreen { showPad(true) }
             autoHide()
         }
         .onDisappear {
+            let turned = pad != nil
+            if let p = pad { core.remote.detach(p); p.destroy() }
+            pad = nil
             if let h = host { core.screen.detach(h); h.destroy() }
             host = nil
-            if !autoRotate { Orientation.free() }
+            if turned || !autoRotate { Orientation.free() }
         }
         .onChange(of: core.tick) { _ in
             if core.screen.sharing { seenOn = true }
             else if seenOn && core.screen.autoOpened && core.screen.state != nil { close() }
             if !core.connected { close() }
+        }
+    }
+
+    // The gamepad is held sideways; without it the screen turns as Auto-rotate says.
+    private func showPad(_ on: Bool) {
+        if on {
+            guard pad == nil else { return }
+            let p = WebHost("remote.html", core: core, over: true)
+            p.onEvent = { ev, _ in
+                switch ev {
+                case "close": showPad(false)
+                case "padReset": core.remote.resetPad()
+                default: break
+                }
+            }
+            pad = p
+            core.remote.attach(p, mode: "gamepad")
+            Orientation.landscape()
+        } else if let p = pad {
+            core.remote.detach(p)
+            p.destroy()
+            pad = nil
+            if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
         }
     }
 
@@ -152,6 +197,9 @@ struct ViewerScreen: View {
                 Text(core.link.wired ? "USB" : core.link.viaBle ? tr("Bluetooth") : "Wi-Fi").font(.caption2.weight(.semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background((core.link.wired ? TDColor.good.opacity(0.35) : Color.white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 6))
+                if core.unlock.canUnlockHost {
+                    barButton(tr("Unlock"), icon: "lock.open", selected: true) { core.unlock.want() }
+                }
                 if s.remote {
                     ForEach(["mirror", "extend"].filter { s.modes.contains($0) }, id: \.self) { m in
                         barButton(m == "mirror" ? tr("Mirror") : tr("Extend"), selected: s.sharing && s.mode == m) { s.pick(m) }
@@ -162,9 +210,12 @@ struct ViewerScreen: View {
                     s.setOpt("screen.touchpad", !s.touchpad)
                 }
                 barButton(tr("Keyboard"), icon: "keyboard", selected: keyboard) { keyboard.toggle() }
+                if core.remote.overScreen {
+                    barButton(tr("Gamepad"), icon: "gamecontroller", selected: pad != nil) { showPad(pad == nil) }
+                }
                 barButton(tr("Auto-rotate"), icon: autoRotate ? "arrow.triangle.2.circlepath" : "lock.rotation", selected: autoRotate) {
                     autoRotate.toggle()
-                    if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
+                    if pad != nil { Orientation.landscape() } else if autoRotate { Orientation.free() } else { Orientation.lockAsNow() }
                 }
                 barButton(tr("Screenshot"), icon: "camera.viewfinder") { shot() }
                 barButton(tr("Close"), icon: "xmark") { s.end(); close() }
@@ -241,7 +292,7 @@ struct KeyProxyView: UIViewRepresentable {
         let v = KeyProxy()
         let s = screen
         v.onText = { [weak s] t in s?.typeText(t) }
-        v.onKey = { [weak s] c, down in s?.key(c, down) }
+        v.onKey = { [weak s] c, down, mods in s?.key(c, down, mods: mods) }
         return v
     }
 
@@ -299,64 +350,28 @@ struct ShareScreenView: View {
 struct RemoteView: View {
     @EnvironmentObject var core: Core
     @EnvironmentObject var ui: AppUI
+    @State private var settings = false // the gear: the touchpad's and the controller's, with Back (as Clipboard's)
 
     var body: some View {
-        PageScroll(title: tr("Remote")) {
-            if !core.connected { NeedsComputer(what: tr("the Remote")) }
-            Columns {
-                VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(symbol: "hand.point.up.left.fill", color: Page.remote.color, title: tr("Touchpad and keyboard"),
-                               detail: tr("Control the pointer, click, scroll and type on {name}", ["name": core.host?.name ?? tr("the computer")]))
-                    Button { ui.cover = .remote("pad") } label: { Label(tr("Open Touchpad"), systemImage: "rectangle.and.hand.point.up.left.fill").frame(maxWidth: .infinity) }
-                        .primaryButton().controlSize(.large).disabled(!core.connected)
+        PageScroll(title: settings ? tr("{page} settings", ["page": tr("Remote")]) : tr("Remote")) {
+            if settings {
+                HStack {
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { settings = false } } label: { Label(tr("Back"), systemImage: "chevron.left") }
+                        .buttonStyle(.borderless)
+                    Spacer()
                 }
-                .glassCard()
-                VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(symbol: "gamecontroller.fill", color: Page.remote.color, title: tr("Gamepad"),
-                               detail: tr("Sticks and buttons mapped to the computer’s keys, or a virtual controller on Windows and Linux (Remote › Real gamepad)"))
-                    Button { ui.cover = .remote("gamepad") } label: { Label(tr("Open Gamepad"), systemImage: "gamecontroller").frame(maxWidth: .infinity) }
-                        .primaryButton().controlSize(.large).disabled(!core.connected)
-                    Text(tr("To customize the layout, use Edit in the gamepad to move, resize, hide or add controls, and Keys to assign what each one presses."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .glassCard()
-                VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(symbol: "mic.fill", color: Color(red: 1, green: 0.27, blue: 0.4), title: tr("Voice typing"),
-                               detail: tr("Speak with Dictation (the keyboard’s microphone): each word is typed on {name} as it appears, and fixes are typed there too", ["name": core.host?.name ?? tr("the computer")]))
-                    Button { ui.cover = .remote("voice") } label: { Label(tr("Open Voice typing"), systemImage: "mic").frame(maxWidth: .infinity) }
-                        .primaryButton().controlSize(.large).disabled(!core.connected)
-                }
-                .glassCard()
-                VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(symbol: "dot.radiowaves.forward", color: Color(red: 0.19, green: 0.69, blue: 0.78), title: tr("Air mouse"),
-                               detail: tr("Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.", ["device": Device.word]))
-                    Button { ui.cover = .remote("air") } label: { Label(tr("Open Air mouse"), systemImage: "dot.radiowaves.forward").frame(maxWidth: .infinity) }
-                        .primaryButton().controlSize(.large).disabled(!core.connected)
-                }
-                .glassCard()
-                VStack(alignment: .leading, spacing: 14) {
-                    CardHeader(symbol: "play.rectangle.on.rectangle.fill", color: .orange, title: tr("Presentation"),
-                               detail: tr("A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.", ["device": Device.word]))
-                    Button { ui.cover = .remote("present") } label: { Label(tr("Open Presentation"), systemImage: "play.rectangle").frame(maxWidth: .infinity) }
-                        .primaryButton().controlSize(.large).disabled(!core.connected)
-                }
-                .glassCard()
-                if let a = core.remote.allowed, !a, !core.remote.why.isEmpty {
-                    Label(core.remote.why, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(TDColor.warn).glassCard()
-                }
-            } right: {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(tr("Touchpad")).font(.headline)
+                    CardHeader(symbol: "hand.point.up.left.fill", color: Page.remote.color, title: tr("Touchpad"))
                     HStack {
                         Text(tr("Speed"))
                         Slider(value: Binding(get: { core.remote.speed }, set: { core.remote.setSpeed($0) }), in: 0.3...3)
                     }
                     Divider()
-                    ToggleRow(title: tr("Tap to click"), detail: tr("A quick tap performs a left click"), on: Binding(get: { _ = core.tick; return core.remote.tapClick }, set: { core.remote.setTapClick($0) }))
+                    ToggleRow(symbol: "hand.tap.fill", color: .orange, title: tr("Tap to click"), detail: tr("A quick tap performs a left click"), on: Binding(get: { _ = core.tick; return core.remote.tapClick }, set: { core.remote.setTapClick($0) }))
                     Divider()
-                    ToggleRow(title: tr("Reverse touchpad scrolling"), detail: tr("Scroll the other way: fingers down scroll down, as a mouse wheel"), on: Binding(get: { _ = core.tick; return core.remote.flipScroll }, set: { core.remote.setFlipScroll($0) }))
+                    ToggleRow(symbol: "arrow.up.arrow.down", color: Color(red: 0.19, green: 0.69, blue: 0.78), title: tr("Reverse touchpad scrolling"), detail: tr("Scroll the other way: fingers down scroll down, as a mouse wheel"), on: Binding(get: { _ = core.tick; return core.remote.flipScroll }, set: { core.remote.setFlipScroll($0) }))
                     Divider()
-                    ToggleRow(title: tr("Smooth pointer"), detail: tr("Smoother pointer movement with about one frame of added delay"), on: Binding(get: { _ = core.tick; return core.remote.smooth }, set: { core.remote.setSmooth($0) }))
+                    ToggleRow(symbol: "cursorarrow.motionlines", color: Color(red: 0.37, green: 0.36, blue: 0.9), title: tr("Smooth pointer"), detail: tr("Smoother pointer movement with about one frame of added delay"), on: Binding(get: { _ = core.tick; return core.remote.smooth }, set: { core.remote.setSmooth($0) }))
                 }
                 .glassCard()
                 VStack(alignment: .leading, spacing: 12) {
@@ -366,8 +381,35 @@ struct RemoteView: View {
                               on: Binding(get: { _ = core.tick; return core.remote.controllerOn }, set: { core.remote.setControllerOn($0) }))
                 }
                 .glassCard()
+            } else {
+                if !core.connected { NeedsComputer(what: tr("the Remote")) }
+                way("hand.point.up.left.fill", Page.remote.color, tr("Touchpad and keyboard"), tr("Control the pointer, click, scroll and type on {name}", ["name": core.host?.name ?? tr("the computer")]), "pad", tr("Open Touchpad"))
+                way("gamecontroller.fill", Page.remote.color, tr("Gamepad"), tr("Sticks and buttons mapped to the computer’s keys, or a virtual controller on Windows and Linux (Remote › Real gamepad)"), "gamepad", tr("Open Gamepad"))
+                way("mic.fill", Color(red: 1, green: 0.27, blue: 0.4), tr("Voice typing"), tr("Speak with Dictation (the keyboard’s microphone): each word is typed on {name} as it appears, and fixes are typed there too", ["name": core.host?.name ?? tr("the computer")]), "voice", tr("Open Voice typing"))
+                way("dot.radiowaves.forward", Color(red: 0.19, green: 0.69, blue: 0.78), tr("Air mouse"), tr("Hold the screen and point the {device}: the pointer follows as you turn it. Tap to click, hold Left click to drag, and slide the strip to scroll.", ["device": Device.word]), "air", tr("Open Air mouse"))
+                way("play.rectangle.on.rectangle.fill", .orange, tr("Presentation"), tr("A slide clicker for PowerPoint, Keynote, Google Slides and PDFs: Next and Previous, Start, Black screen, and Hold to point, which moves the pointer as you turn the {device}.", ["device": Device.word]), "present", tr("Open Presentation"))
+                Text(tr("To customize the layout, use Edit in the gamepad to move, resize, hide or add controls, and Keys to assign what each one presses."))
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
+                if let a = core.remote.allowed, !a, !core.remote.why.isEmpty {
+                    Label(core.remote.why, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(TDColor.warn).glassCard()
+                }
             }
         }
+        .toolbar {
+            if !settings {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { settings = true } } label: { Image(systemName: "gearshape") }.accessibilityLabel(tr("Settings"))
+                }
+            }
+        }
+    }
+
+    // One way to control the computer: the whole card opens it.
+    private func way(_ symbol: String, _ color: Color, _ title: String, _ detail: String, _ mode: String, _ label: String) -> some View {
+        Button { ui.cover = .remote(mode) } label: { ActionCard(symbol: symbol, color: color, title: title, detail: detail) }
+            .buttonStyle(PressScale()).hoverLift()
+            .disabled(!core.connected).opacity(core.connected ? 1 : 0.55)
+            .accessibilityLabel(label)
     }
 }
 
@@ -396,6 +438,7 @@ struct RemoteScreen: View {
                 switch ev {
                 case "close": ui.cover = nil
                 case "rotate": Orientation.toggle()
+                case "unlock": core.unlock.want()
                 case "padReset": core.remote.resetPad()
                 default: break
                 }
@@ -434,6 +477,8 @@ enum Orientation {
     static func lockAsNow() { request(scene?.interfaceOrientation.isLandscape == true ? .landscape : .portrait) }
     // The window's size as it is now: the full Deck waits on it to turn before drawing its tiles.
     static var size: CGSize { scene?.keyWindow?.bounds.size ?? scene?.coordinateSpace.bounds.size ?? .zero }
+    // Taller than wide: the window's own shape (Split View, Stage Manager), which the keyboard doesn't change.
+    static var upright: Bool { let s = size; return s.height > s.width }
     // The app's allowed orientations (AppDelegate): what was last asked for.
     static private(set) var mask: UIInterfaceOrientationMask = Device.isPad ? .all : .allButUpsideDown
     static func toggle() {
@@ -490,36 +535,38 @@ enum Orientation {
 
 struct NotificationsView: View {
     @EnvironmentObject var core: Core
+    @EnvironmentObject var ui: AppUI
 
     var body: some View {
-        PageScroll(title: tr("Notifications")) {
-            Columns {
-                VStack(alignment: .leading, spacing: 12) {
-                    CardHeader(symbol: "bell.badge.fill", color: Page.notifications.color, title: tr("The computer’s notifications"),
-                               detail: core.notifs.shown > 0 ? tr("{shown} shown this session", ["shown": core.notifs.shown]) : nil)
-                    ToggleRow(title: tr("Show notifications"), detail: tr("Messages, mail and reminders from {name}, while connected", ["name": core.host?.name ?? tr("the computer")]),
-                              on: Binding(get: { _ = core.tick; return core.sync.get("notifs", "in") }, set: { core.sync.set("notifs", "in", $0) }))
-                    if core.connected {
-                        ToggleRow(title: tr("Task alerts"), detail: tr("Receive completion alerts for tasks you start on {name}.", ["name": core.host?.name ?? tr("the computer")]),
-                                  on: Binding(get: { _ = core.tick; return core.taskAlerts.enabled(core.link.host) }, set: { core.taskAlerts.setEnabled($0) }))
-                    }
-                    Button(tr("Notification Settings")) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
-                        .secondaryButton()
-                }
-                .glassCard()
-            } right: {
-                VStack(alignment: .leading, spacing: 10) {
-                    CardHeader(symbol: "iphone", color: Color(white: 0.45), title: tr("This {device}’s notifications", ["device": Device.word]))
-                    Text(tr("iOS lets no app read other apps’ notifications, so they can’t go to the computer from TwinDesk."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassCard()
-                // History (HistoryView.swift), and the computer's notifications shown here.
-                SectionTitle(text: tr("History"))
-                HistoryCard(what: "notifs")
-                RecentNotifs()
+        let _ = core.tick
+        let name = core.host?.name ?? tr("the computer")
+        // As on the computers (Feed.swift): Share (iOS lets no app read others' notifications: off) and
+        // Receive, the computer's notifications shown here, the gear for the rest.
+        let items = core.history.notifs().sorted { $0.at > $1.at }.map { e in
+            FeedItem(id: e.id, out: false, from: e.app.isEmpty ? name : e.app, title: e.title, text: e.text, at: e.at) {
+                core.clip.write([e.title, e.text].filter { !$0.isEmpty }.joined(separator: "\n"))
             }
+        }
+        FeedPage(title: tr("Notifications"),
+                 share: (tr("Share"), tr("Not available on iOS")), shareOn: .constant(false), shareEnabled: false,
+                 receive: (tr("Receive"), tr("From {name}", ["name": name])),
+                 receiveOn: Binding(get: { _ = core.tick; return core.sync.get("notifs", "in") }, set: { core.sync.set("notifs", "in", $0) }),
+                 items: items, empty: tr("No notifications yet. Notifications from {name} show here.", ["name": name]),
+                 onClear: { core.history.clear("notifs") }, onAll: { ui.history = "notifs" }) {
+            EmptyView()
+        } settings: {
+            VStack(alignment: .leading, spacing: 12) {
+                if core.connected {
+                    ToggleRow(title: tr("Task alerts"), detail: tr("Alerts when tasks on {name} finish.", ["name": name]),
+                              on: Binding(get: { _ = core.tick; return core.taskAlerts.enabled(core.link.host) }, set: { core.taskAlerts.setEnabled($0) }))
+                }
+                Button(tr("Notification Settings")) { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+                    .secondaryButton()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard()
+            SectionTitle(text: tr("History"))
+            HistoryCard(what: "notifs")
         }
     }
 }
@@ -723,11 +770,9 @@ struct ShortcutsView: View {
                 }
                 .glassCard()
             } right: {
+                if !Device.isPad { BackTapCard() } // iPads have no Back Tap
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(tr("Back Tap")).font(.headline)
-                    Text(tr("Settings › Accessibility › Touch › Back Tap › Double Tap › Send Clipboard to Computer. Copy something, then double-tap the back of the {device} to send it.", ["device": Device.word]))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(tr("Share sheet")).font(.headline).padding(.top, 6)
+                    Text(tr("Share sheet")).font(.headline)
                     Text(tr("Send to Computer is available in the Share sheet of every app, for photos, files, links and text."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -739,6 +784,7 @@ struct ShortcutsView: View {
 
     static let actions: [(String, String, String)] = [
         (tr("Send Clipboard to Computer"), tr("Copies this device’s clipboard to the computer"), "doc.on.clipboard"),
+        (tr("Send Clipboard in Background"), tr("The same without opening TwinDesk, after Get Clipboard in a shortcut"), "doc.on.clipboard.fill"),
         (tr("Send Files to Computer"), tr("Sends photos or files to the computer’s Downloads folder"), "square.and.arrow.up"),
         (tr("Save Files Copied on Computer"), tr("Saves files copied on the computer (⌃⌥C) to Files › TwinDesk"), "square.and.arrow.down"),
         (tr("Show Computer’s Screen"), tr("Opens the computer’s screen in full screen"), "display"),
@@ -748,14 +794,51 @@ struct ShortcutsView: View {
     ]
 }
 
+// Double-tap the back to send what's copied. iOS lets no app turn Back Tap on or see whether it is, so this
+// says where it is, then proves it: a test line to copy, and what came of the double-tap.
+struct BackTapCard: View {
+    @EnvironmentObject var core: Core
+    @State private var testedAt: Date?
+
+    var body: some View {
+        let _ = core.tick
+        let run = ClipRun.last.flatMap { r in testedAt.map { r.at >= $0 } == true ? r : nil }
+        VStack(alignment: .leading, spacing: 12) {
+            CardHeader(symbol: "hand.tap.fill", color: Page.shortcuts.color, title: tr("Back Tap"),
+                       detail: tr("Copy, double-tap the back of the {device}, and it’s on the computer", ["device": Device.word]))
+            Text(tr("Settings › Accessibility › Touch › Back Tap › Double Tap › Send Clipboard to Computer. Copy something, then double-tap the back of the {device} to send it.", ["device": Device.word]))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(tr("To send without opening TwinDesk: in Shortcuts, make a shortcut with Get Clipboard, then Send Clipboard in Background, and choose that one under Double Tap."))
+                .font(.caption).foregroundStyle(.secondary)
+            if let r = run {
+                Label(r.ok ? tr("Back Tap works. {result}", ["result": r.said]) : r.said, systemImage: r.ok ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(r.ok ? Color.green : Color.orange)
+            } else if testedAt != nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(tr("Now double-tap the back, near the camera")).font(.subheadline)
+                }
+            }
+            Button(tr("Copy a test line")) {
+                UIPasteboard.general.string = tr("Sent with a double-tap from my {device}", ["device": Device.word])
+                testedAt = Date()
+            }
+            .secondaryButton()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+    }
+}
+
 // ---- About ----
 
 struct AboutView: View {
     @EnvironmentObject var core: Core
+    @EnvironmentObject var ui: AppUI
     @Environment(\.openURL) private var openURL
     @State private var copied = false
 
-    private static let portfolio = URL(string: "https://inukaasith.vercel.app")!
+    private static let portfolio = URL(string: "https://inukaasith.com")!
     private static let github = URL(string: "https://github.com/InukaAsith/TwinDesk")!
     private static let releases = URL(string: "https://github.com/InukaAsith/TwinDesk/releases")!
     private static let issues = URL(string: "https://github.com/InukaAsith/TwinDesk/issues")!
@@ -768,8 +851,14 @@ struct AboutView: View {
         PageScroll(title: tr("About")) {
             Columns {
                 hero
+                DenseCard(title: tr("This version")) {
+                    DenseRow(symbol: "sparkles", title: tr("What’s new"), hint: tr("TwinDesk {version}", ["version": version]), divider: false) {
+                        Button(tr("Show")) { ui.news = true }.secondaryButton()
+                    }
+                    DenseRow(symbol: "play.circle", title: tr("Intro")) { Button(tr("Play")) { ui.intro = true }.secondaryButton() }
+                }
                 DenseCard(title: tr("Made by")) {
-                    DenseRow(symbol: "person.crop.circle", title: "Inuka Asith", hint: tr("Designed and built TwinDesk · inukaasith.vercel.app"), divider: false) {
+                    DenseRow(symbol: "person.crop.circle", title: "Inuka Asith", hint: tr("Designed and built TwinDesk · inukaasith.com"), divider: false) {
                         Button(tr("Portfolio")) { openURL(Self.portfolio) }.secondaryButton()
                     }
                     DenseRow(symbol: "chevron.left.forwardslash.chevron.right", title: tr("Source code"), hint: "github.com/InukaAsith/TwinDesk") {
@@ -793,8 +882,9 @@ struct AboutView: View {
                 }
                 DenseCard(title: tr("Updates")) {
                     let u = core.updates
-                    DenseRow(symbol: "arrow.triangle.2.circlepath", title: "TwinDesk", hint: updateHint, divider: false) {
-                        HStack(spacing: 8) {
+                    DenseRow(symbol: "arrow.triangle.2.circlepath", title: "TwinDesk", hint: updateHint, divider: false,
+                             stacked: u.available || (core.signer.mine && !core.signer.newer.isEmpty)) {
+                        ButtonRow(spacing: 8) {
                             // Installed by a computer's TwinDesk: it installs the new version over this one.
                             let s = core.signer
                             if s.mine && !s.newer.isEmpty {
@@ -845,11 +935,11 @@ struct AboutView: View {
         VStack(spacing: 10) {
             Image("Mark").resizable().frame(width: 104, height: 104).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .shadow(color: TDColor.accent.opacity(0.35), radius: 18, y: 6)
-            Text("TwinDesk").font(.largeTitle.bold())
+            Text(tr("TwinDesk for iOS")).font(.largeTitle.bold()).multilineTextAlignment(.center)
             Text(tr("Version {version} ({build})", ["version": version, "build": build])).font(.subheadline).foregroundStyle(.secondary)
-            Text(tr("Use your {device} and computers together: clipboard, files, screens, remote control and audio.", ["device": Device.word]))
+            Text(tr("All your computers and phones as one desk"))
                 .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Text(tr("by Inuka Asith")).font(.footnote.weight(.semibold)).foregroundStyle(TDColor.accent)
+            Text(tr("by inukaasith")).font(.footnote.weight(.semibold)).foregroundStyle(TDColor.accent)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)

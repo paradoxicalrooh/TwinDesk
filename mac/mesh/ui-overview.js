@@ -24,7 +24,7 @@ UI.tab({
     const ipInput = el('input', { type: 'text', placeholder: '192.168.1.20', autocomplete: 'off', spellcheck: false, attrs: { 'aria-label': tr('Address') } });
     const ipBtn = UI.button(tr('Connect'), () => api.connectAddress(ipInput.value), 'small primary');
     ipInput.onkeydown = (e) => { if (e.key === 'Enter') ipBtn.click(); };
-    const ipRow = UI.row(tr('Connect by address'), '', [ipInput, ipBtn], { literal: true });
+    const ipRow = UI.row(tr('Connect by address'), '', [el('span', { class: 'field-go' }, [ipInput, ipBtn])], { literal: true });
 
     // ---- nearby ----
     const discRow = UI.row('', '', [], { literal: true });
@@ -61,6 +61,12 @@ UI.tab({
     wifiBtn.hidden = true;
     const hotspotBtn = UI.button(tr('Connect with hotspot'), () => api.netWifi('hotspot'), 'small'); // a phone's, this Mac joins
     hotspotBtn.hidden = true;
+    const how = UI.iphone ? UI.iphone.slider() : null; // an iPhone: Hybrid | TwinDesk | ANCS
+    const androidConn = UI.android ? UI.android.card() : null; // an Android phone: the same popup for it (shared/ui-android.js)
+    // iPhone or iPad: the popup that checks this computer, pairs and says what works (shared/ui-iphone.js).
+    const iphoneConn = UI.iphone && api.qrPair ? UI.card(window.I18n.t('iPhone or iPad'), [UI.row(window.I18n.t('Connect an iPhone or iPad'),
+      window.I18n.t('The TwinDesk app with a QR code, its notifications over Bluetooth, or both.'),
+      [UI.button(window.I18n.t('Connect'), () => UI.iphone.connect(), 'small primary')])]) : null;
     const hero = el('div', { class: 'card hero' }, [
       el('div', { class: 'hero-devices' }, [
         el('div', { class: 'hero-device' }, [el('div', { class: 'device mac' }), macName]),
@@ -69,41 +75,13 @@ UI.tab({
       ]),
       status,
       sessionBtns,
+      how && how.el,
       el('div', { class: 'hero-actions' }, [wifiBtn, hotspotBtn]),
     ]);
 
-    // ---- feature switches ----
-    const sw = (label, tab, get, set, { phone = true } = {}) => {
-      const c = UI.switch(set, { label });
-      const row = UI.row(label, '', [c, el('span', { class: 'chev', text: '›' })], { onClick: () => UI.go(tab) });
-      return { c, row, get, phone }; // phone: false = hidden while a phone is the peer
-    };
-    const notPhone = { phone: false };
-    const m2w = [
-      sw(tr('Screen'), 'share', (s) => s.sharing && s.sharing.on, (v) => api.setSharing(v)),
-      sw(tr('Sound'), 'audio', (s) => s.audio && s.audio.send, (v) => api.setAudio({ send: v })),
-      sw(tr('Mouse and keyboard'), 'cursor', (s) => s.kvm && s.kvm.driveOther, (v) => api.setKvm({ driveOther: v })),
-      sw(tr('Clipboard'), 'clipboard', (s) => s.clipboard && s.clipboard.send, (v) => api.setClipboard({ send: v })),
-      sw(tr('Notifications'), 'notifications', (s) => s.notifs && s.notifs.send, (v) => api.setNotifs({ send: v })),
-      sw(tr('Shared folder'), 'files', (s) => s.smb && s.smb.sharing, (v) => api.setShareMac(v)),
-      sw(tr('Terminal'), 'terminal', (s) => s.terminal && s.terminal.connectPc, (v) => api.setTerminal({ connectPc: v }), notPhone),
-      sw(tr('Apps'), 'apps', (s) => s.apps && s.apps.offer, (v) => api.setApps({ offer: v }), notPhone),
-    ];
-    const w2m = [
-      sw(tr('Screen'), 'receive', (s) => s.receive && s.receive.open, (v) => (v ? api.showPcView() : api.closePcView()), notPhone),
-      sw(tr('Sound'), 'audio', (s) => s.audio && s.audio.receive, (v) => api.setAudio({ receive: v })),
-      sw(tr('Mouse and keyboard'), 'cursor', (s) => s.kvm && s.kvm.beDriven, (v) => api.setKvm({ beDriven: v })),
-      sw(tr('Clipboard'), 'clipboard', (s) => s.clipboard && s.clipboard.receive, (v) => api.setClipboard({ receive: v })),
-      sw(tr('Notifications'), 'notifications', (s) => s.notifs && s.notifs.receive, (v) => api.setNotifs({ receive: v })),
-      sw(tr('Shared folder'), 'files', (s) => s.smb && s.smb.connectPc, (v) => api.setSmb({ connectPc: v })),
-      sw(tr('Terminal'), 'terminal', (s) => s.terminal && s.terminal.allowPc, (v) => api.setTerminal({ allowPc: v }), notPhone),
-      sw(tr('Apps'), 'apps', (s) => s.papps && s.papps.on, (v) => api.setPcApps({ on: v }), notPhone),
-    ];
-    const quick = [...m2w, ...w2m];
-
     // ---- permissions missing after Setup (it shows only once): a row here, the switches in General ----
     const PERMS = [['screen', 'Screen Recording', (p) => p.screen !== 'granted'], ['accessibility', 'mac.accessibility', (p) => !p.accessibility], ['inputMonitoring', 'Input Monitoring', (p) => p.inputMonitoring === false]];
-    const permRow = UI.row('', '', [UI.button(tr('Open General'), () => UI.go('general'), 'small primary')], { literal: true });
+    const permRow = UI.row('', '', [UI.button(tr('Open General'), () => UI.goSection('general', 'Permissions'), 'small primary')], { literal: true });
     const permCard = UI.card('', [permRow]);
 
     // The phone's wireless debugging: the one-to-one app's card (shared/ui-adb.js): state, steps, pairing by code or
@@ -125,10 +103,11 @@ UI.tab({
           UI.card('', [addrRow, ipRow]),
           UI.card(tr('Nearby'), [discRow, foundList], { actions: [refresh] }),
           ...(qrPair ? [qrPair.el] : []),
+          ...(androidConn ? [androidConn] : []),
+          ...(iphoneConn ? [iphoneConn] : []),
           hero,
       ] },
       { id: 'paired', title: tr('Paired'), cards: [
-          UI.pair(UI.dir('m2w', m2w.map((x) => x.row), { route: true }), UI.dir('w2m', w2m.map((x) => x.row), { route: true })),
           UI.card(tr('Devices'), [devicesList]),
           UI.card(tr('Paired'), [pairedList]),
           ...(webCard ? [webCard.el] : []),
@@ -157,7 +136,8 @@ UI.tab({
       const g = s.guest || { status: {}, hosts: [] };
 
       // devices of the mesh
-      const devKey = JSON.stringify(s.peers || []);
+      const seenNow = window.SidebarModel.nearOf(s);
+      const devKey = JSON.stringify([s.peers || [], seenNow && [...seenNow]]);
       if (devKey !== devicesKey) {
         devicesKey = devKey;
         const devs = s.peers || [];
@@ -165,12 +145,12 @@ UI.tab({
           ? devs.map((dv) => {
             const direct = Array.isArray(dv.direct) ? dv.direct.length : 0;
             const state = dv.state === 'via' ? tr('via {name}', { name: (dv.via || []).join(', ') || tr('another device') }) : dv.connected ? (dv.rtt != null ? `${dv.rtt} ms` : tr('Connected'))
-              : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
+              : seenNow && !seenNow.has(dv.id) && dv.state !== 'identity_changed' ? tr('Away') : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
             const hint = [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
             const r = UI.row(dv.name || tr('Device'), hint, [
               dv.selected ? el('span', { class: 'pill good', text: tr('In use') }) : null,
-              dv.connected && !dv.selected ? UI.button(tr('Use'), () => api.selectPeer(dv.id), 'small') : null,
-              dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small'),
+              dv.connected && !dv.selected ? UI.button(tr('Use'), () => api.selectPeer(dv.id), 'small grow') : null,
+              dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small grow'),
             ], { literal: true });
             r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dv) : dv.os));
             r.classList.add('with-ico');
@@ -228,7 +208,7 @@ UI.tab({
       if (UI.phoneWall && p.phone) peerDev.style.setProperty('--phone-wall', UI.phoneWall);
       else peerDev.style.removeProperty('--phone-wall');
       linkLine.className = `hero-link ${c ? 'up' : ''}`;
-      const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
+      const connecting = ['connecting', 'reconnecting'].includes(g.status.state) && window.SidebarModel.trying(s);
       linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
         : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected');
       const inp = s.input || { where: 'home' };
@@ -245,6 +225,8 @@ UI.tab({
       againBtn.hidden = !(gStopped || gBusy);
       againBtn.textContent = gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect');
       sessionBtns.hidden = discBtn.hidden && againBtn.hidden;
+      if (how) how.update(s);
+      if (iphoneConn) iphoneConn.hidden = !!(UI.isIphone && UI.isIphone(s) && UI.anyConnected(s));
       status.classList.toggle('bad', !!bad);
       const n = s.net || {};
       wifiOn = (n.why || []).includes('user') || !!n.linked; // made for the screen or files too
@@ -259,11 +241,6 @@ UI.tab({
       if (phoneNet) phoneNet.update(s);
       if (qrPair) qrPair.update(s);
 
-      for (const x of quick) {
-        x.c.set(x.get(s));
-        x.row.hidden = !!(x.phone === false && p.phone);
-      }
-
       // paired: guests (they connect to us) and hosts (we connect to them)
       const wk = (s.wake && s.wake.peers) || {};
       const near = new Set(s.found.map((dev) => dev.id));
@@ -277,10 +254,10 @@ UI.tab({
           const r = UI.row(x.name, online ? tr('Connected') : tr('Last seen {time}', { time: UI.ago(x.lastSeen) }),
             [online ? el('span', { class: 'pill good', text: tr('Online') }) : null,
               // Wake it over the network (it told us how while connected).
-              !online && wk[x.id] ? UI.button(s.wake.last && s.wake.last.id === x.id && Date.now() - s.wake.last.at < 20000 ? tr('Waking…') : tr('Wake'), () => api.wakePeer(x.id), 'small') : null,
+              !online && wk[x.id] ? UI.button(s.wake.last && s.wake.last.id === x.id && Date.now() - s.wake.last.at < 20000 ? tr('Waking…') : tr('Wake'), () => api.wakePeer(x.id), 'small grow') : null,
               // Switch to it (nearby): whatever the session is now, it ends.
               !online && near.has(x.id) ? UI.button(c ? tr('Switch') : tr('Connect'), () => api.pairWith(x.id), 'small') : null,
-              UI.button(tr('Forget'), () => api.forget(x.id), 'small')], { literal: true });
+              UI.button(tr('Forget'), () => api.forget(x.id), 'small grow')], { literal: true });
           r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
           r.classList.add('with-ico');
           return r;

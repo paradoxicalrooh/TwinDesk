@@ -12,8 +12,21 @@ const mesh = require('../../windows/mesh/settings.js');
 assert.strictEqual(I18n.resolveLanguage('', 'zh-CN'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('', 'zh_Hans_SG'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('', 'zh-SG'), 'zh-CN');
-assert.strictEqual(I18n.resolveLanguage('', 'zh-TW'), 'en');
-assert.strictEqual(I18n.resolveLanguage('', 'fr-FR'), 'en');
+for (const system of ['zh-TW', 'zh_HK', 'zh-MO', 'zh-Hant', 'zh-Hant-TW', 'zh-Hant-HK', 'zh-Hant-MO', 'zh-Hant-CN', 'ZH_hant_US']) {
+  assert.strictEqual(I18n.resolveLanguage('', system), 'zh-TW', `${system} selects Traditional Chinese`);
+}
+for (const system of ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-TW', 'zh-Hans-HK']) {
+  assert.strictEqual(I18n.resolveLanguage('', system), 'zh-CN', `${system} keeps Simplified Chinese`);
+}
+for (const system of ['zh-MY', 'zh-US', 'zh-AU', 'zh-Hans-CN-u-co-pinyin', 'zh-SG-u-foo']) {
+  assert.strictEqual(I18n.resolveLanguage('', system), 'zh-CN', `${system} selects Simplified Chinese`);
+}
+assert.strictEqual(I18n.resolveLanguage('', 'zhx'), 'en', 'zhx is not Chinese');
+assert.strictEqual(I18n.resolveLanguage('en', 'zh-TW'), 'en');
+assert.strictEqual(I18n.resolveLanguage('zh-CN', 'zh-Hant-HK'), 'zh-CN');
+assert.strictEqual(I18n.resolveLanguage('zh-TW', 'zh-CN'), 'zh-TW');
+assert.strictEqual(I18n.resolveLanguage('../zh-TW', 'zh-Hant-TW'), 'zh-TW');
+assert.strictEqual(I18n.resolveLanguage('', 'nl-NL'), 'en');
 assert.strictEqual(I18n.resolveLanguage('en', 'zh-CN'), 'en');
 assert.strictEqual(I18n.resolveLanguage('zh-CN', 'en-US'), 'zh-CN');
 assert.strictEqual(I18n.resolveLanguage('../evil', 'en-US'), 'en');
@@ -25,8 +38,39 @@ assert.strictEqual(I18n.savedLanguage('pt-br'), '', 'saved preferences are exact
 for (const system of ['he', 'he-IL', 'he_IL', 'iw', 'iw-IL']) assert.strictEqual(I18n.resolveLanguage('', system), 'he', `${system} selects Hebrew`);
 assert.strictEqual(I18n.resolveLanguage('he', 'en-US'), 'he');
 assert.strictEqual(I18n.isRtl('he'), true);
+for (const system of ['pl', 'pl-PL', 'pl_PL']) assert.strictEqual(I18n.resolveLanguage('', system), 'pl', `${system} selects Polish`);
+assert.strictEqual(I18n.resolveLanguage('pl', 'en-US'), 'pl');
+assert.strictEqual(I18n.resolveLanguage('', 'plx'), 'en');
+assert.strictEqual(I18n.isRtl('pl'), false);
 assert.strictEqual(I18n.isRtl('en'), false);
 assert.strictEqual(I18n.create('he').dir, 'rtl');
+for (const system of ['pa', 'pa-IN', 'pa-CA', 'pa_Guru_IN', 'pa-Guru', 'pa-Guru-PK']) assert.strictEqual(I18n.resolveLanguage('', system), 'pa', `${system} selects Punjabi`);
+// Pakistani Punjabi reads Shahmukhi, not the catalog's Gurmukhi: English unless Punjabi is picked.
+for (const system of ['pa-PK', 'pa-Arab', 'pa-Arab-PK', 'pa_Arab_PK', 'pa-Deva', 'pa-Deva-IN', 'pa-Latn', 'pap', 'pap-PK']) assert.strictEqual(I18n.resolveLanguage('', system), 'en', `${system} stays English`);
+assert.strictEqual(I18n.resolveLanguage('pa', 'pa-PK'), 'pa', 'picked Punjabi still applies');
+assert.strictEqual(I18n.resolveLanguage('pa', 'en-US'), 'pa');
+assert.strictEqual(I18n.create('pa').dir, 'ltr');
+for (const system of ['it', 'it-IT', 'it-CH', 'it_IT']) assert.strictEqual(I18n.resolveLanguage('', system), 'it', `${system} selects Italian`);
+assert.strictEqual(I18n.create('it').t('Export portals'), 'Esporta portali');
+for (const system of ['uk', 'uk-UA', 'uk_UA']) assert.strictEqual(I18n.resolveLanguage('', system), 'uk', `${system} selects Ukrainian`);
+for (const system of ['id', 'id-ID', 'id_ID', 'in', 'in-ID']) assert.strictEqual(I18n.resolveLanguage('', system), 'id', `${system} selects Indonesian`);
+for (const system of ['fr', 'fr-FR', 'fr-CA', 'fr_BE']) assert.strictEqual(I18n.resolveLanguage('', system), 'fr', `${system} selects French`);
+assert.strictEqual(I18n.resolveLanguage('', 'frp'), 'en', 'frp is not French');
+assert.strictEqual(I18n.resolveLanguage('fr', 'en-US'), 'fr');
+for (const system of ['ar', 'ar-EG', 'ar-SA', 'ar_AE', 'ar-Arab-MA']) assert.strictEqual(I18n.resolveLanguage('', system), 'ar', `${system} selects Arabic`);
+assert.strictEqual(I18n.resolveLanguage('', 'arn'), 'en', 'arn is not Arabic');
+assert.strictEqual(I18n.resolveLanguage('ar', 'en-US'), 'ar');
+assert.strictEqual(I18n.isRtl('ar'), true);
+assert.strictEqual(I18n.create('ar').dir, 'rtl');
+for (const system of ['fa', 'fa-IR', 'fa_IR', 'fa-AF']) assert.strictEqual(I18n.resolveLanguage('', system), 'fa', `${system} selects Persian`);
+assert.strictEqual(I18n.resolveLanguage('', 'fan'), 'en', 'fan is not Persian');
+assert.strictEqual(I18n.resolveLanguage('fa', 'en-US'), 'fa');
+assert.strictEqual(I18n.isRtl('fa'), true);
+assert.strictEqual(I18n.create('fa').dir, 'rtl');
+for (const system of ['ko', 'ko-KR', 'ko_KR', 'ko-KP']) assert.strictEqual(I18n.resolveLanguage('', system), 'ko', `${system} selects Korean`);
+assert.strictEqual(I18n.resolveLanguage('', 'kok'), 'en', 'kok (Konkani) is not Korean');
+assert.strictEqual(I18n.resolveLanguage('ko', 'en-US'), 'ko');
+assert.strictEqual(I18n.isRtl('ko'), false);
 assert.strictEqual(I18n.create('en').dir, 'ltr');
 
 const catalogs = { en: { hello: 'Hello {name}', missing: 'English fallback', empty: 'English empty' }, 'zh-CN': { hello: '你好，{name}', empty: '' } };
@@ -47,10 +91,12 @@ for (const settings of [normalize({}), mesh.normalize({})]) {
   assert.strictEqual(settings.ui.language, '', 'a new profile follows the system language');
 }
 for (const model of [{ normalize, apply }, mesh]) {
-  const settings = model.normalize({ ui: { language: 'zh-CN' } });
-  assert.strictEqual(settings.ui.language, 'zh-CN');
-  model.apply(settings, 'ui', { tab: 'general' });
-  assert.strictEqual(settings.ui.language, 'zh-CN', 'unrelated UI changes preserve the preference');
+  for (const language of ['zh-CN', 'zh-TW']) {
+    const settings = model.normalize({ ui: { language } });
+    assert.strictEqual(settings.ui.language, language);
+    model.apply(settings, 'ui', { tab: 'general' });
+    assert.strictEqual(settings.ui.language, language, 'unrelated UI changes preserve the preference');
+  }
   assert.strictEqual(model.normalize({ ui: { language: 'xx' } }).ui.language, '');
   assert.strictEqual(model.normalize({ ui: { language: { toString: () => 'zh-CN' } } }).ui.language, '');
 }
@@ -61,7 +107,8 @@ const placeholders = (s) => (s.match(/\{\w+\}/g) || []).sort();
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   const extraKeys = Object.keys(catalog).filter((key) => !Object.hasOwn(en, key));
-  if (!['pt-BR', 'he'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
+  // These catalogs also translate existing UI strings not yet listed in en.js.
+  if (!['zh-TW', 'pt-BR', 'he', 'fr', 'ar', 'fa', 'ko'].includes(locale)) assert.deepStrictEqual(extraKeys, [], `${locale} has no extra keys`);
   for (const [key, text] of Object.entries(en)) {
     assert.ok(typeof catalog[key] === 'string' && catalog[key].trim(), `${locale} translation for ${key}`);
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(text), `${locale} placeholders for ${key}`);
@@ -81,6 +128,7 @@ for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   assert.notStrictEqual(I18n.create(locale).t('Settings'), 'Settings', `${locale} translates Settings`);
 }
 assert.strictEqual(I18n.create('pt-BR').t('Connected to {name}', { name: 'PC {me} $&' }), 'Conectado a PC {me} $&');
+assert.strictEqual(I18n.create('zh-TW').t('Connected to {name}', { name: 'PC {me} $&' }), '已連線到 PC {me} $&');
 const ptBR = I18n.create('pt-BR');
 assert.strictEqual(ptBR.t('Signed in'), 'Com sessão iniciada');
 assert.strictEqual(ptBR.t('Remote unlock'), 'Desbloqueio remoto');

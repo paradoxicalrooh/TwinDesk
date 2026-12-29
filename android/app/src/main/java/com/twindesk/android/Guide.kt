@@ -61,7 +61,15 @@ object Guide {
     }
 }
 
-private val xiaomi = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.equals("POCO", true) || Build.BRAND.equals("Redmi", true)
+// HyperOS and MIUI's Autostart list, or the app's own page where it isn't.
+internal fun openAutostart(ctx: Context) {
+    val list = Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(list) }.onFailure {
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+internal val xiaomi = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.equals("POCO", true) || Build.BRAND.equals("Redmi", true)
 
 @Composable
 fun WirelessGuide(core: Core, ctx: Context, v: Int) {
@@ -75,16 +83,16 @@ fun WirelessGuide(core: Core, ctx: Context, v: Int) {
                 Tile(Ico.display, listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF)), 44)
                 Column(Modifier.padding(start = 14.dp)) {
                     Text(tr("Wireless debugging"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                    Text(tr("A one-time setup so {name} can show this screen and control it with a mouse and keyboard", "name" to name), color = pal.muted, fontSize = 13.5.sp)
+                    Text(tr("One-time setup for screen, mouse and keyboard from {name}", "name" to name), color = pal.muted, fontSize = 13.5.sp)
                 }
             }
             Spacer(Modifier.height(20.dp))
-            if (a.paired) Note(tr("Done. {name} is paired with this device’s wireless debugging.", "name" to name), "info")
+            if (a.paired) Note(tr("Paired with {name} over wireless debugging.", "name" to name), "info")
             WirelessSteps(core, ctx, "")
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { Guide.close(core) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.onAccent),
             ) { Text(tr("Done"), modifier = Modifier.padding(vertical = 4.dp)) }
         }
     }
@@ -100,7 +108,7 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
     val connected = core.host != null
     class S(val title: String, val hint: String, val done: Boolean, val optional: Boolean = false, val short: String = title, val action: @Composable () -> Unit = {})
     val steps = listOfNotNull(
-        S(tr("Connect to {name}", "name" to name), tr("Open TwinDesk on {name}, then tap Connect on Overview.", "name" to name), connected, short = tr("Connect")) {
+        S(tr("Connect to {name}", "name" to name), tr("Open TwinDesk on {name}, then Connect.", "name" to name), connected, short = tr("Connect")) {
             core.hosts().firstOrNull()?.let { h -> Secondary(tr("Connect")) { core.connect(h) } }
         },
         S(
@@ -110,13 +118,13 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
         // Without it MIUI and HyperOS refuse the computer's touches and keys (the computer tells us).
         if (xiaomi) S(
             tr("Xiaomi: “USB debugging (Security settings)”"),
-            tr("Turn on Developer options › USB debugging (Security settings) to allow touch, mouse and keyboard input from {name}. A Mi account is required.", "name" to name),
+            tr("Developer options › USB debugging (Security settings) for input from {name}. Requires a Mi account.", "name" to name),
             a.paired && !a.inputBlocked, optional = !a.inputBlocked,
         ) { Secondary(tr("Open")) { a.openSettings() } } else null,
-        S(tr("Turn on USB and Wireless debugging"), tr("In Developer options, turn on USB debugging and Wireless debugging."), a.wifiDebugging, short = tr("USB and Wireless debugging")) { Secondary(tr("Open")) { a.turnOn() } },
+        S(tr("Turn on USB and Wireless debugging"), tr("Developer options › USB debugging and Wireless debugging."), a.wifiDebugging, short = tr("USB and Wireless debugging")) { Secondary(tr("Open")) { a.turnOn() } },
         S(
             tr("Pair with {name}", "name" to name),
-            if (a.pairing) tr("Pairing…") else tr("Tap “Pair device with pairing code”, then enter the code in TwinDesk’s notification."), a.paired, short = tr("Pair"),
+            if (a.pairing) tr("Pairing…") else tr("“Pair device with pairing code”, then enter it in TwinDesk’s notification."), a.paired, short = tr("Pair"),
         ) { Primary(tr("Pair")) { a.askForCode(); a.openSettings() } },
     )
     val current = steps.indexOfFirst { !it.done && !it.optional }
@@ -146,7 +154,7 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     code, { code = it.filter { c -> c.isDigit() }.take(6) }, placeholder = { Text(tr("Or enter the code"), color = pal.faint, fontSize = 14.sp) }, singleLine = true,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(50),
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = pal.text, letterSpacing = 3.sp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
@@ -177,7 +185,7 @@ private fun Step(n: Int, title: String, hint: String, done: Boolean, first: Bool
 }
 
 @Composable
-private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(label) }
+private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.onAccent), shape = RoundedCornerShape(50)) { Text(label) }
 
 @Composable
-private fun Secondary(label: String, onClick: () -> Unit) = OutlinedButton(onClick = onClick, shape = RoundedCornerShape(8.dp)) { Text(label, color = pal.text) }
+private fun Secondary(label: String, onClick: () -> Unit) = OutlinedButton(onClick = onClick, shape = RoundedCornerShape(50)) { Text(label, color = pal.text) }

@@ -6,7 +6,9 @@
 const { BrowserWindow, ipcMain, session, desktopCapturer } = require('electron');
 const path = require('path');
 const P = require('../shared/protocol.js');
+const OnePort = require('../shared/oneport.js');
 const { Routes } = require('../shared/sound-route.js');
+const Idle = require('../shared/idlewindow.js');
 const syscap = require('./syscapture');
 
 let capNames = 0;
@@ -32,12 +34,12 @@ class Sound {
     this.routes = new Routes({
       send: (m) => this.link.send(m), toWin: (m) => this._toWin(m), cfg: () => this.cfg,
       peerId: () => (this.link.current && this.link.current.deviceId) || this.link.id || '',
-      save: opts.save || (() => {}), onChange: () => this.onChange(), receiving: () => this.status.receiving,
+      save: opts.save || (() => {}), onChange: () => this.onChange(), onShared: () => this.apply(), receiving: () => this.status.receiving,
     });
     this.saidSync = null; // Keep speakers in sync, as last said to it while sending
     this.lastApply = '';      // the last apply() decision logged
     link.on('welcome', () => { this._log('with', this._who()); this.macAccepts = false; this.apply(); this._syncAudioSticky(); this.routes.hello(); }); // our speakers, said at once (the mixer lists them before any sound)
-    link.on('closed', (v) => { this._log('left', (v && v.name) || this._who()); this.macAccepts = false; this._stopSend(false); this._toWin({ t: 'stop-all' }); this.routes.reset(); this.saidSync = null; this._syncAudioSticky(); });
+    link.on('closed', (v) => { this._log('left', (v && v.name) || this._who()); this.macAccepts = false; this._stopSend(false); this._toWin({ t: 'stop-all' }); this.routes.reset(); this.saidSync = null; this._syncAudioSticky(); this._idle(); });
     link.on(T.AUDIO_POLICY, (m) => {
       const accept = m.accept === true;
       this._log('policy from', this._who(), 'accept', accept);
@@ -62,7 +64,7 @@ class Sound {
 
     ipcMain.on('sound-out', (e, m) => {
       if (!this.win || e.sender !== this.win.webContents || !m) return;
-      if ([T.AUDIO_OFFER, T.AUDIO_ANSWER, T.AUDIO_ICE].includes(m.t)) this.link.send(m);
+      if ([T.AUDIO_OFFER, T.AUDIO_ANSWER, T.AUDIO_ICE].includes(m.t)) this.link.send(m.t === T.AUDIO_OFFER && this.cfg.buffer ? { ...m, buffer: this.cfg.buffer } : m); // buffer: a phone plays with ours
     });
     ipcMain.on('sound-state', (e, s) => {
       if (!this.win || e.sender !== this.win.webContents || !s) return;
@@ -125,8 +127,8 @@ class Sound {
     if (!receive) this._toWin({ t: T.AUDIO_STOP, dir: 'm2w' });
     this._toWin({ t: 'volume', volume: this.cfg.volume });
     this.routes.push();
-    const want = connected && this._on('send') && this.macAccepts;
-    const line = `with ${this._who()}: connected ${connected}, play ${receive}, send ${this._on('send')}, they accept ${this.macAccepts} -> ${want ? 'sending' : 'not sending'}`;
+    const want = connected && this._on('send') && this.macAccepts && !this.routes.duplicateSend(); // the same headset there and here has it already (#764)
+    const line = `with ${this._who()}: connected ${connected}, play ${receive}, send ${this._on('send')}, they accept ${this.macAccepts}, same headset ${this.routes.duplicateSend()} -> ${want ? 'sending' : 'not sending'}`;
     if (line !== this.lastApply) this._log((this.lastApply = line));
     syscap.setMute(!!this.cfg.muteLocal); // the helper's capture: the speakers muted while it runs
     if (want && this.sending && !this.sending.pcm && this.sending.muteLocal !== this.cfg.muteLocal) this._stopSend(true); // Chromium's capture: restart with the new mute
@@ -172,7 +174,7 @@ class Sound {
   // A phone on the USB cable: WebRTC through the relay (wired.js), else null.
   _ice() {
     const c = this.link.hosting && this.link.server && this.link.server.current;
-    return (c && c.ice) || null;
+    return (c && c.ice) || OnePort.of(this.link);
   }
 
   _toWin(m) {
@@ -184,9 +186,15 @@ class Sound {
     else this.queue.push(m);
   }
 
+  // The device left: the window goes unless it is back by then. While it's connected the window stays, as it
+  // follows this computer's speakers (routes.duplicateSend).
+  _idle() {
+    Idle.soon(this, () => !!this.sending || this.status.receiving || this.link.status.state === 'connected', () => { this.ready = false; this.queue = []; });
+  }
+
   _create() {
     this.ready = false;
-    this.win = new BrowserWindow({
+    const win = this.win = new BrowserWindow({
       show: false,
       webPreferences: {
         preload: path.join(__dirname, 'preload-sound.js'),
@@ -198,7 +206,7 @@ class Sound {
       },
     });
     this.win.loadFile(path.join(__dirname, 'sound.html'));
-    this.win.on('closed', () => { this.win = null; this.ready = false; });
+    win.on('closed', () => { if (this.win === win) { this.win = null; this.ready = false; } });
   }
 
   view() {

@@ -7,18 +7,17 @@
 // helper's uinput backend); L7 packages (package.json "build"); L8 the shared folder (Samba + GVFS),
 // copy/paste of files with shortcuts, file drags across the edge, the file managers' Send to, and
 // Extend (a virtual monitor from Mutter on Wayland, a spare output on X11).
-// Launch: the compiled code of every module after this one is kept on disk (Node's compile cache).
-try {
-  const m = require('module');
-  if (typeof m.enableCompileCache === 'function') m.enableCompileCache();
-} catch {}
+// Launch: a package's modules come from one file, their compiled code kept on disk (shared/apppack.js).
+// Nothing changes where neither can be: they're read and compiled one by one.
+try { require('../shared/apppack.js').start(require('path').join(__dirname, '..')); } catch {}
 const Mods = require('../shared/modules.js'); // General › Modules: the ones off at start aren't loaded
 const FolderMenu = require('../shared/foldermenu.js'); // the file manager's Share this folder
 let ownSound = null; // This device's extra speakers (shared/own-sound.js)
 let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
-const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, Notification, shell, systemPreferences } = require('electron');
+require('../shared/wallpaper.js').install(); // Home's This computer card: the desktop picture, small
 const { Updates } = require('../shared/updates.js');
 const { aboutInfo } = require('../shared/about.js');
 const { spawn } = require('child_process');
@@ -27,6 +26,7 @@ const os = require('os');
 const path = require('path');
 const P = require('../shared/protocol.js');
 const { createPhoneBatteryWatch, showDesktopNotification } = require('../shared/battery-alerts.js');
+const { createDisconnectWatch, showDisconnectNotification } = require('../shared/disconnect-alerts.js');
 const { receivedDir } = require('../shared/received.js'); // General › Received files
 const CL = require('../shared/cursorlock.js');
 const trayMenu = require('../shared/traymenu.js');
@@ -46,6 +46,7 @@ const Clip = require('./clip');
 const Helper = require('./helper');
 const Kvm = require('./kvm');
 const Hud = require('./hud');
+const IdleWindow = require('../shared/idlewindow.js');
 const Sound = require('./sound');
 const FileDrop = require('./filedrop');
 const FileRecv = require('./filerecv');
@@ -57,6 +58,7 @@ const Vdd = require('./vdd');
 const PcScreen = require('./pcscreen');
 const Sender = require('./sender');
 const Notifs = require('./notifs');
+const { Ancs } = require('../shared/ancsmanager.js'); // iPhone notifications/calls/now-playing/battery over Bluetooth
 const { DevCtl } = require('../shared/devctl.js');
 const { DevLocal } = require('../shared/devlocal.js');
 const { startAdbQr } = require('../shared/adbqr.js');
@@ -107,15 +109,19 @@ require('../shared/watchdog.js').start(app); // a main thread stuck for good (a 
   if (on) app.commandLine.appendSwitch('enable-features', on);
 }
 require('../shared/gpufallback.js').start(app); // a Wayland GPU crash loop: start again through XWayland
+require('../shared/plugin-stream.js').register(); // what plugins stream to their pages: before ready, both modes
 // Multi-device switched on (multi.js, docs/multi-device.md): mesh/main.js runs instead of everything below.
 if (require('./multi').on()) return void require('./mesh/main.js');
 if (!app.requestSingleInstanceLock()) {
+  require('../shared/applog.js').handover(); // the "started" line above was this start's
   app.quit();
 } else {
   Menu.setApplicationMenu(null); // its accelerators would steal keys meant for the other computer
   // Starting TwinDesk again shows the window (no tray on some desktops); a Mac app's launcher starts
   // "twindesk --mac-app=<id>": open that app instead; the file managers' Send to, --send-files.
   app.on('second-instance', (_e, argv) => {
+    if (openPhoneLink(argv)) return;
+    if (plugins && plugins.argv(argv)) return; // a plugin's command (docs/plugins.md, shortcuts)
     if (sendTo && sendTo.handle(argv)) return;
     if (shareFolderArg(argv)) return; // the file manager's Share this folder
     if (!openMacAppArg(argv)) showMain();
@@ -137,11 +143,17 @@ const batteryAlerts = createPhoneBatteryWatch({
   getEnabled: () => settings?.notifs?.batteryAlerts === true,
   notify: (alert) => showDesktopNotification(alert, { Notification, t, onClick: () => { if (!quitting) showMain(); } }),
 });
+// Notifications › Disconnect alerts (shared/disconnect-alerts.js): a phone that drops and stays away.
+const disconnectAlerts = createDisconnectWatch({
+  getEnabled: () => settings?.notifs?.disconnectAlerts === true,
+  notify: (alert) => showDisconnectNotification(alert, { Notification, t, onClick: () => { if (!quitting) showMain(); } }),
+});
 let awake = null; // shared/keepawake.js
 let device = null;
 let drive = null; // File Sharing › TwinDesk Drive (shared/drive-host.js), only once it's on
 let folders = null; // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js)
 let drop = null; // Drop: one conversation with every device (shared/drop-host.js)
+let plugins = null; // the plugins: {open, query(), argv(list)}
 let screen = null;
 let clip = null;
 let wlClipboardMissing = false;
@@ -150,6 +162,11 @@ let camShare = null; // Camera tab: the cameras of the two computers (shared/cam
 let phoneRemote = null; // the phone's Remote page: touchpad, keyboard and gamepad here (shared/phone-remote.js)
 let vcam = null; // Camera: the running camera's picture, to the tab and the virtual camera (shared/vcam.js, vcam.js)
 let nowPlaying = null; // what plays on the phone, for the Overview's media controls (shared/nowplaying.js)
+// Audio › Media icon in the tray (shared/mediatray.js): Play/Pause for what plays on the phone, beside our own icon.
+const mediaTray = require('../shared/mediatray.js').createMediaTray({
+  electron: { Tray, Menu, nativeImage, nativeTheme }, nowPlaying: () => nowPlaying, t,
+  getEnabled: () => !!(settings && settings.audio && settings.audio.mediaTray && settings.audio.phoneMedia !== false),
+});
 let btAudio = null; // the phone's sound here over Bluetooth (shared/btaudio.js)
 let rezume = null; // ReZume (shared/rezume.js), only once it's turned on
 let rezumeShelf = null; // … its notification and taskbar button (shared/rezume-shelf.js)
@@ -159,8 +176,10 @@ let kvm = null;
 let sound = null;
 let mic = null; // Audio › Microphone (shared/mic.js), loaded only while one of its switches is on
 let fileDrop = null;
+let fileQueue = null; // File Sharing › Transfers (shared/transfers.js)
 let localApi = null; // General › Local API (shared/localapi.js), made with fileDrop
 let agentRuntime = null; // General › AI agents (shared/agent-runtime.js)
+let flick = null; // the animation of files over an edge (shared/flick.js)
 let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves), made when first opened
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let fileRecv = null;
@@ -170,6 +189,9 @@ let sendTo = null;
 let vdd = null;
 let pcScreen = null;
 let notifs = null;
+let ancs = null; // an iPhone's notifications/calls/now-playing/battery over Bluetooth (ancsmanager.js), opt-in
+const iosCtxs = new Set(); // iPhones and iPads in a session here
+let ancsCalls = null; // its calls (shared/ancscall.js)
 let iosSign = null; // shared/iossign.js: TwinDesk iPhone
 let pcNowRef = null; // what plays here (shared/pcnow.js), for Calls › Pause what plays here
 let devctl = null; // Overview's controls of the other device, and this computer's for it (shared/devctl.js)
@@ -183,11 +205,13 @@ let phoneServer = null; // the phones' session (PhoneLink), for features loaded 
 let sshd = null;
 let apps = null;
 let pcApps = null;
+let kdeMoves = null;
 let peerApps = null;
 let pendingMacApp = null; // {id, until}: opened once the Mac connects (2 min)
 let wired = null; // wired.js, with the phone
 let hostServer = null; // server.js, once the certificate exists
 let proximityLock = null;
+let phoneState = null; // each phone's Do Not Disturb, near or away (shared/phonestate.js)
 let phone = null; // A phone as the peer: phone.js (its .bridge: phone-bridge.js)
 let phoneViews = null; // its screen and apps in windows here (phoneview.js)
 let phoneDrive = null; // its storage as a drive here (phonedrive.js)
@@ -223,7 +247,8 @@ function start() {
   settings = normalize(store.read('settings.json', {}));
   modulesAtStart = settings.modules.off; // fixed for this run: the window's scripts are
   require('../shared/edition.js').moduleOff(modulesAtStart.includes('fullkvm')); // General › Modules › Full KVM, before the helper is made
-  require('../shared/inputlane.js').setLaneProtocol(settings.app.inputProtocol); // General › Advanced, before any lane binds
+  require('../shared/ports.js').use(settings.app); // General › Advanced: the TCP and UDP ports, before anything listens
+  require('../shared/inputlane.js').setLaneProtocol(require('../shared/ports.js').one() ? 'tcp' : settings.app.inputProtocol); // General › Advanced, before any lane binds
   // Quiet links (#143): an idle session stops pinging every second; General › Advanced › Keep pinging.
   require('../shared/quiet.js').use(() => !!(settings && settings.app && settings.app.keepPinging === true));
   require('../shared/tailnet.js').use(() => !(settings && settings.net && settings.net.tailscale === false)); // General › Tailscale (#161)
@@ -271,7 +296,10 @@ function start() {
   require('../shared/drive-wake.js').driveWake((t, fn) => link.on(t, fn), () => drive, loadDrive); // a computer's shared folder offered here
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   if (!modulesAtStart.includes('drop')) drop = require('../shared/drop-host.js').start({ selfId: device.id, name: () => device.name, os: P.OS.LINUX, settings: () => settings, save: saveSettings, push: pushState, link }, () => mainWin);
-  // Controller sharing (Camera & Controller › Controller, shared/pad-share.js): a controller here plays on the other
+  // Plugins (shared/plugins-app.js, docs/plugins.md): the Plugins window, and the store's plugins that are on.
+  plugins = require('../shared/plugins-app.js').start({ system: 'linux', modules: () => Mods.view(settings.modules, modulesAtStart), language: () => i18n.locale, id: () => device.id, name: () => device.name, updates: () => settings.updates.auto !== false, link,
+    deps: () => ({ flick, settings, t, goTab, discovery, notifs, devctl, kvm, helper, actions: ipc.calls, phone, views: phoneViews, fileRecv, files: fileDrop, api: localApi && localApi.actions, hub: loadHub, shelf: showFileShelf, clipboard: () => require('./wlclip').clipboard(), flash: () => require('./edgeflash') }) }, () => mainWin);
+  // Controller sharing (the Controller page, shared/pad-share.js): a controller here plays on the other
   // computer, or its controller here. Nothing runs until it's shared or one is offered.
   padShare = new (require('../shared/pad-share.js').PadShare)({
     ...require('../shared/pad-share.js').PadShare.link(link),
@@ -281,20 +309,23 @@ function start() {
   // Shared folders (shared/folders-host.js): the File Sharing card, and the sheet the file manager's Share folder opens.
   folders = require('../shared/folders-host.js').foldersHost({
     settings: () => settings, save: saveSettings, push: pushState, getDrive: () => drive, folders: () => folders, loadDrive,
+    on: (t, fn) => link.on(t, (m) => fn(m)),
     phoneShare: () => { const h = hub || (phoneLink ? loadHub() : null); return h && h.share; },
     devices: () => (() => { const v = peerView(); return v && v.id ? [{ id: v.id, name: v.name, os: v.os }] : []; })(),
     pick: async () => { const r = await require('electron').dialog.showOpenDialog(mainWin, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? '' : r.filePaths[0] || ''; },
     show: () => goTab('files'),
     open: (f) => require('electron').shell.openPath(f),
   });
-  // The files engine (shared/fx2.js) stays up while another TwinDesk computer is on the network: a
-  // session with it then starts without waiting for it. Alone, it isn't running at all.
-  const fx2Nearby = () => { if (link.fx2) link.fx2.need('nearby', discovery.found.size > 0); };
+  // The files engine (shared/fx2.js) stays up while a paired computer is on the network: a session with it
+  // then starts without waiting for it. Otherwise it isn't running (19 MB): a connection coming or going starts it.
+  const fx2Known = (d) => !!(guest.pairing && guest.pairing.macId === d.id) || !!(link.pairing && link.pairing.list().some((p) => p.id === d.id));
+  const fx2Nearby = () => { if (link.fx2) link.fx2.need('nearby', [...discovery.found.values()].some(fx2Known)); };
   discovery.on('change', fx2Nearby);
   fx2Nearby();
   startHost(guest);
   link.onState(() => {
     discovery.wantProbes = link.snapshot().link.state !== 'connected'; // probe every 10 s only while not connected
+    fx2Nearby(); // paired or forgotten meanwhile
     pushState();
   });
   clip = new Clip(link, () => settings.clipboard, pushState, { popup: (kind, text) => hud && hud.show(kind, text), peerName });
@@ -314,6 +345,7 @@ function start() {
     near: { list: () => (bleHost ? bleHost.list() : []), invite: (devId) => bleHost && bleHost.invite(devId) }, // iPhones linked over Bluetooth
     usbSerials: () => (iosNet ? iosNet.view.devices.filter((x) => x.app).map((x) => x.serial) : []),
     onChange: pushState,
+    t, open: () => goTab('iossign'), // TwinDesk expired on the device: its notification opens this page
   });
   // ReZume off here (not loaded): still answer the other side's policy, so it shows ReZume as off
   // here, not missing, and offers nothing.
@@ -339,7 +371,9 @@ function start() {
     onChange: pushState,
     isQuitting: () => quitting,
   });
-  fileDrop = new FileDrop({ link, settings, outboxFile: path.join(app.getPath('userData'), 'outbox.json'), peer: () => { const v = link.snapshot().session; return v ? { id: v.id || v.name || '', name: v.name || '' } : null; }, onProgress: (v) => { screen.sendDropProgress(fillAll(v)); pushState(); } });
+  // The queue of files, both ways (File Sharing › Transfers, shared/transfers.js).
+  const transfers = require('../shared/transfers.js').setup({ data: app.getPath('userData'), shell, onChange: pushState, shown: () => !!mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized() });
+  fileDrop = new FileDrop({ link, settings, tx: transfers.tx, outboxFile: path.join(app.getPath('userData'), 'outbox.json'), peer: () => { const v = link.snapshot().session; return v ? { id: v.id || v.name || '', name: v.name || '' } : null; }, onProgress: (v) => { screen.sendDropProgress(fillAll(v)); pushState(); } });
   {
     const { LocalApi } = require('../shared/localapi.js');
     if (!taskAlerts) taskAlerts = new (require('../shared/task-alerts.js').TaskAlerts)();
@@ -348,6 +382,13 @@ function start() {
       send: (paths) => fileDrop.send(paths),
       clipboard: (text) => require('electron').clipboard.writeText(text),
       taskAlerts, // terminal task alerts to the phones (shared/task-alerts.js, bin/twindesk-notify)
+      // The pair's switches, sound and microphone, where the keyboard and mouse are: through the
+      // settings as the window changes them (pair sync then tells the other computer).
+      control: require('../shared/mesh-control-api.js').createPairControlApi({
+        features: require('./pairsync').FEATURES, settings: () => settings, kvm: () => kvm,
+        setSwitch: (f, dir, on) => { const p = require('./pairsync').FEATURES[f][dir]; ipc.set(p[0], { [p[1]]: on }); },
+        setAudio: (partial) => ipc.set('audio', partial),
+      }),
     } });
     agentRuntime = require('../shared/agent-runtime.js').createAgentRuntime({
       userDataDir: app.getPath('userData'),
@@ -393,10 +434,23 @@ function start() {
   // The helper: X11 (XInput2 + XTest), or on Wayland its uinput backend when /dev/uinput is ours.
   helper = new Helper(() => system.inputBlocker(session));
   if (require('../shared/edition.js').fullKvm()) require('./fullkvm/manager.js').attach({ helper, link, name: () => device.name, settings: () => settings, save: saveSettings }); // the Full KVM build: its tab and service (docs/full-kvm.md)
-  fileRecv = new FileRecv({ link, helper, settings, onChange: pushState });
+  fileRecv = new FileRecv({ link, helper, settings, onChange: pushState, tx: transfers.tx, partials: transfers.partials, peer: () => { const v = link.snapshot().session; return v ? { id: v.id || v.name || '', name: v.name || '' } : null; } });
+  fileQueue = transfers.list(fileDrop, () => [fileRecv]);
   hud = new Hud(() => settings);
+  hud.keep = () => link.status.state === 'connected';
+  link.on('welcome', () => hud.warm());
+  link.on('closed', () => hud.idle());
   const dragRecv = new DragRecv({ link, helper, settings, isDriven: () => kvm && kvm.mode === 'driven', popup: (kind, text) => hud.show(kind, text), onChange: pushState });
   kvm = new Kvm({ link, helper, clip, fileDrop, fileRecv, dragRecv, settings, save: saveSettings, onChange: onKvmChange });
+  // Flick (shared/flick.js, docs/flick.md): the animation where files leave or come in over an edge. It only listens until then.
+  if (modulesAtStart.includes('edgeflick')) require('../shared/flick-land.js').turnOff(); // General › Modules
+  else {
+    const flickLayer = process.env.WAYLAND_DISPLAY ? require('./flick-layer.js') : null;
+    if (flickLayer) setTimeout(() => flickLayer.check().then(pushState), 3000).unref(); // it starts GTK: once the window is up
+    flick = new (require('../shared/flick.js').Flick)({ dragging: () => dragRecv.dragging, settings: () => settings, link, language: () => i18n.locale, layer: () => (flickLayer && flickLayer.able ? new flickLayer.FlickLayer() : null), why: () => (flickLayer && flickLayer.able ? '' : process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland' ? 'Wayland doesn’t let an app draw at the edge of the screen' : helper.composited === false ? 'This desktop can’t draw see-through windows' : '') });
+    kvm.onFlick = (e) => flick.cross(e);
+    kvm.onStrip = (m) => flick.strip(m, (side, at) => kvm.flickTo(side, at), (paths) => require('../shared/flick-land.js').sendFlick(fileDrop, paths));
+  }
   kvm.laneReady.then(laneGo);
   require('../shared/applog.js').linkStats(() => kvm.linkSample()); // the link's line in the log every 30 s
   // Popups: a {key, vars} is translated in the popup (hud-renderer.js) with the device names added;
@@ -415,6 +469,7 @@ function start() {
     hud.show(on ? 'linkOn' : 'linkOff', { key: on ? 'Cursor sharing on' : ble ? 'Cursor sharing off over Bluetooth' : 'Cursor sharing off' }, sub);
   };
   kvm.onWhere = (mode) => { // the switching popup
+    kdeMoves?.modeChanged();
     const name = peerName();
     if (mode === 'driving') hud.show('away', { key: kvm.keyboardOnly ? 'Typing on {name}' : 'Using {name}', vars: { name } });
     else if (mode === 'driven') hud.show('driven', { key: '{name} is using {me}', vars: { name, me: device.name } });
@@ -439,7 +494,7 @@ function start() {
   // …and in a notification with a live progress bar (liveprogress.js), one each way.
   const live = new LiveProgress(path.join(__dirname, 'assets', 'icon.png'));
   fileRecv.onBatchProgress = (b) => {
-    if (Date.now() - b.at < 400) return; // small batches: only the "Pasted" / "Received" popup
+    if (!b.flick && Date.now() - b.at < 400) return; // small batches: only the "Pasted" / "Received" popup
     const part = b.total ? pct(b.got, b.total) : pct(b.done, b.count);
     const key = b.kind === 'paste'
       ? b.count === 1 ? 'Pasting {count} file from {name}' : 'Pasting {count} files from {name}'
@@ -449,10 +504,11 @@ function start() {
     live.progress('recv', t(key, vars), t('From {name}', { name: peerName() }), part);
   };
   fileDrop.onBatchProgress = (b) => {
-    if (!(b.bytes > 5 * 1024 * 1024)) return;
+    if (!b.flick && !(b.bytes > 5 * 1024 * 1024)) return; // a flick: always
     const file = b.itemCount > 1 ? { key: '{count} items', vars: { count: b.itemCount } } : b.name;
     const label = b.itemCount > 1 ? t('{count} items', { count: b.itemCount }) : b.name;
     if (b.done) {
+      if (b.flick) live.at.send = live.at.send || 1;
       live.done('send', b.ok ? t('Sent {file}', { file: label }) : t('Not everything arrived'), t('On {name}', { name: peerName() }));
       return progressPopup('away', { key: b.ok ? 'Sent {file} to {name}' : 'Not everything arrived on {name}', vars: { file, name: peerName() } }, true);
     }
@@ -464,6 +520,7 @@ function start() {
     live.done('send', t('Files stopped'), t('{name} disconnected', { name: peerName() }));
   });
   fileRecv.onBatch = (b) => {
+    if (b.flick) live.at.recv = live.at.recv || 1; // said also when it was in at once
     live.done('recv', b.files ? t(b.files === 1 ? 'Received {count} file' : 'Received {count} files', { count: b.files }) : t('Nothing arrived'), t('From {name}', { name: peerName() }));
     if (b.kind === 'send' && phonePhoto && phonePhoto.arrived(b.placed)) return; // photo: copied; scan: the PDF stays in received files
     if (rezume && rezume.received(b)) return; // a document taken here: it opens
@@ -476,6 +533,33 @@ function start() {
   fileClip.kvm = kvm; // …also when the keyboard isn't shared
   sendTo = new SendTo({ link, fileDrop, peerName: () => (peerView() || {}).name || '', popup: (kind, text, sub) => hud.show(kind, text, sub) });
   notifs = new Notifs({ link, helper, settings, save: saveSettings, peerName, onChange: pushState });
+  // An iPhone's own notifications, incoming calls, now-playing and battery over Bluetooth (ANCS, no app
+  // on the phone; ancsmanager.js, linux-helper ble.c). Off by default: each finished signal goes to a
+  // sink below — a toast for a notification or ringing call, the phone tile for battery, the media card.
+  ancs = new Ancs({
+    helper, getSettings: () => settings,
+    sinks: {
+      notif: (item) => notifs && notifs.showPhone(item, peerName() || t('iPhone')),
+      call: () => ancsCalls && ancsCalls.ring(),
+    },
+    onChange: () => { if (ancsCalls) ancsCalls.apply(); if (ancs && ancs.app) ancs.app.tell(); pushState(); },
+    save: (dev) => { const was = settings.ancs.dev; if (was && was.addr === dev.addr && was.name === dev.name) return; settings.ancs.dev = dev; saveSettings(); },
+  });
+  // Its contacts and past calls, once the iPhone allows Sync Contacts (shared/ancsbook.js).
+  ancs.book = new (require('../shared/ancsbook.js').AncsBook)({
+    helper, name: () => ancs.name || (settings.ancs.dev && settings.ancs.dev.name) || 'iPhone', addr: () => (settings.ancs.dev && settings.ancs.dev.addr) || ancs.addr,
+    allowed: () => settings.ancs.book === true, allow: (v) => { settings.ancs.book = v; saveSettings(); }, onChange: () => ancs.onChange(),
+  });
+  // Its texts, answered from the Messages page (shared/ancstext.js).
+  ancs.text = new (require('../shared/ancstext.js').AncsText)({ helper, name: ancs.book.name, addr: () => (settings.ancs.dev && settings.ancs.dev.addr) || ancs.addr, log: ancs.log, book: () => ancs.book.contacts });
+  // Its calls in the call window, and on this computer after Answer where that's possible (shared/ancscall.js).
+  ancsCalls = new (require('../shared/ancscall.js').AncsCalls)({
+    ancs, on: () => settings.ancs.talk !== false, rings: () => settings.ancs.ring !== false, onChange: pushState,
+    picks: () => ({ mic: settings.ancs.mic || '', out: settings.ancs.out || '' }), canPick: true,
+    makeAudio: (opts) => require('./callaudio.js').create({ helper, picks: () => ({ mic: settings.ancs.mic || '', out: settings.ancs.out || '' }), ...opts }),
+    show: (h) => { callwin = callwin || require('../shared/callwin.js'); callwin.update(h, { corner: 'top', open: () => goTab('iossign'), getLanguage: () => i18n.locale }); },
+    close: () => callwin && callwin.close(),
+  });
   historyKeeper = new HistoryKeeper({ dir: app.getPath('userData'), clip, notifs, changed: pushState });
   wake = new Wake({ link, settings, save: saveSettings, onChange: pushState, address: () => ownAddresses()[0] });
   const sender = new Sender(link);
@@ -486,7 +570,14 @@ function start() {
   vdd.check(); // Extend: can this desktop add a virtual monitor? (and one left on by a crash goes)
   apps = new Apps({ link, allowed: () => settings.macApps.on, getLanguage: () => i18n.locale, getMonitor: () => screen.win, popup: (kind, text) => hud.show(kind, text), peerName, onChange: pushState, onWatch: () => screen.policy() });
   screen.apps = apps;
-  pcApps = new PcApps({ link, helper, sender, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState });
+  if (require('../shared/edition.js').fullKvm() && process.env.XDG_SESSION_TYPE === 'wayland' &&
+      require('fs').existsSync(path.join(__dirname, './kde/kde-capture'))) { // built apart (kde/build.sh): not there, nothing is loaded
+    kdeMoves = require('./kde/moves').create({
+      window: () => mainWin,
+      kvm, helper, settings, apps: () => pcApps, peers: () => peerApps, onChange: pushState,
+    });
+  }
+  pcApps = new PcApps({ kdeMoves, link, helper, sender, settings, inputAllowed: () => kvm.mode === 'home', onChange: pushState });
   peerApps = new PeerApps({ link, settings, popup: (kind, text) => hud.show(kind, text), peerName, onChange: pushState });
   // Apps › Move windows: a window grabbed with the move key crossed with the pointer. A
   // copy of the other computer's window goes home there (peerapps.js); one of this PC's goes over (pcapps.js).
@@ -521,13 +612,17 @@ function start() {
   });
   updates.start();
   // TwinDesk Web (web.js): an iPhone's (or any browser's) own pages here, beside the one session.
-  web = require('./web').setupWeb({ deck: (bus) => (loadDeck() ? deck.web(bus) : null), settings: () => settings, save: saveSettings, pushState, t, device: () => device, helper, smb, notifs, fileClip, vdd, pcScreen,
+  web = require('./web').setupWeb({ flick: () => flick, deck: (bus) => (loadDeck() ? deck.web(bus) : null), settings: () => settings, save: saveSettings, pushState, t, device: () => device, helper, smb, notifs, fileClip, vdd, pcScreen,
     kvm: () => kvm, devctl: () => devctl, loadVcam });
+  // File Sharing › Share by QR code (shared/qrshare-host.js): for a device without TwinDesk on this network.
+  require('../shared/qrshare-host.js').installQrShare({ win: () => mainWin, saveDir: () => receivedDir(settings, app.getPath('downloads')), addresses: () => ownAddresses().filter((a) => isIPv4(a)).slice(0, 4), name: () => device.name });
   const ipc = setupIpc({
     padShare: () => padShare, // Controller sharing
     ownSound: () => ownSound, // This device's extra speakers
     showFileShelf, // File Shelf (shared/file-shelf.js)
+    flick: () => flick,
     batteryAlerts,
+    disconnectAlerts,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
     scanDocument: () => !!phonePhoto && phonePhoto.scan(),
     loadDrive,
@@ -536,12 +631,13 @@ function start() {
     deck: () => loadDeck(),
     get fileRecv() { return fileRecv; },
     clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
-    iosSign: () => iosSign, devctl: () => devctl, agentRuntime: () => agentRuntime, chats: () => chats, qrPair: qrPairView, adbQr: adbQrDo, link, discovery, screen, clip, kvm, fileDrop, smb, fileClip, vdd, sound, pcScreen, notifs, wake, sshd, apps, pcApps, peerApps, updates, settings, save: saveSettings, push: pushState, buildState,
+    fileQueue: () => fileQueue, iosSign: () => iosSign, devctl: () => devctl, agentRuntime: () => agentRuntime, chats: () => chats, qrPair: qrPairView, adbQr: adbQrDo, link, discovery, screen, clip, kvm, fileDrop, smb, fileClip, vdd, sound, pcScreen, notifs, wake, sshd, apps, pcApps, peerApps, updates, settings, save: saveSettings, push: pushState, buildState,
     get rezume() { return rezume; }, loadReZume,
-    get phone() { return phone; }, get phoneViews() { return phoneViews; }, get camShare() { return camShare; }, get vcam() { return vcam; }, get phoneRemote() { return phoneRemote; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, get phoneDrive() { return phoneDrive; }, get terminal() { return terminal; }, loadRemote, setCamera, loadNowPlaying, loadBtAudio, loadMic, loadTerminal, connectPhoneDev, cancelPhoneInvite, hub: loadHub,
+    get phone() { return phone; }, get phoneViews() { return phoneViews; }, get camShare() { return camShare; }, get vcam() { return vcam; }, get phoneRemote() { return phoneRemote; }, get nowPlaying() { return nowPlaying; }, mediaTray, get btAudio() { return btAudio; }, get phoneDrive() { return phoneDrive; }, get terminal() { return terminal; }, loadRemote, setCamera, loadNowPlaying, loadBtAudio, loadMic, loadTerminal, connectPhoneDev, cancelPhoneInvite, hub: loadHub,
     get proximityLock() { return proximityLock; },
-    get net() { return net; }, get wifi() { return wifi; }, applyNet, joinHotspot, openBluetoothSettings,
-    checkFirewall, fixFirewall, fixInput, leaveInputGroup, removeInput, setStartup, onApp: () => { updateTray(buildState()); applyLocalApi(); if (awake) awake.update(); }, onLanguage: changeLanguage, onLook: () => theme.setPref(settings.ui.theme) });
+    get phoneState() { return phoneState; },
+    get net() { return net; }, get wifi() { return wifi; }, get ancs() { return ancs; }, tellBond, deviceName: () => device.name, applyNet, joinHotspot, openBluetoothSettings,
+    checkFirewall, fixFirewall, fixInput, leaveInputGroup, removeInput, setStartup, onApp: () => { updateTray(buildState()); applyLocalApi(); if (awake) awake.update(); }, onLanguage: changeLanguage, onLook: () => { applyLogo(); theme.setPref(settings.ui.theme); if (tray) tray.setImage(trayIcon()); } });
   pairSync = new PairSync({ link, settings, save: saveSettings, set: ipc.set }); // Two-way switches per pair
   nativeTheme.on('updated', pushState);
   loadReZume(); // only while it's on
@@ -553,7 +649,7 @@ function start() {
 
   createTray();
   if (!startHidden) createMainWindow(); // in the tray: made when it's first opened
-  if (!sendTo.handle(process.argv) && !shareFolderArg(process.argv)) openMacAppArg(process.argv);
+  if (!openPhoneLink(process.argv) && !sendTo.handle(process.argv) && !shareFolderArg(process.argv)) openMacAppArg(process.argv);
   checkFirewall();
   if (process.argv.includes('--test-monitor')) screen.open(true); // dev: ?test=1 pattern
 }
@@ -589,7 +685,7 @@ async function startHost(guest, tries = 0) {
     if (taskAlerts) taskAlerts.attach(server); // the phones of this computer (Local API › task alerts)
     discovery.self.port = server.port;
     // A phone's hello takes the session: the computer we're a guest of is dropped (yieldTo).
-    const pairing = new HostPairing(server, { id: device.id, name: device.name, fp: id.fp }, { busy: () => guest.authed, yieldTo: () => guest.yieldSession() });
+    const pairing = new HostPairing(server, { id: device.id, name: device.name, fp: id.fp }, { busy: () => guest.authed, yieldTo: () => guest.yieldSession(), keep: () => settings.net.keepDevice === true });
     proximityLock = installProximityLock({ server, pairing, settings, i18n, onChange: pushState,
       occupied: (ctx) => guest.authed || ['asking', 'joining', 'hotspot'].includes(net?.state) ||
         (ctx.transport === 'ble' && (bleOff || net?.linked)),
@@ -602,10 +698,13 @@ async function startHost(guest, tries = 0) {
       && ctx.authed !== false && ctx.released !== true;
     server.on('client', (ctx) => {
       if (!liveClient(ctx)) return;
-      if (P.isPhoneOs(ctx.os)) batteryAlerts.begin(ctx);
+      if (P.isPhoneOs(ctx.os)) { batteryAlerts.begin(ctx); disconnectAlerts.begin(ctx); }
       else batteryAlerts.reset();
     });
-    server.on('closed', (ctx) => { if (ctx && P.isPhoneOs(ctx.os)) batteryAlerts.end(ctx); });
+    server.on('client', (ctx) => { if (ctx && ctx.os === P.OS.IOS) { iosCtxs.add(ctx); tellBleHost(ctx); } });
+    server.on('closed', (ctx) => iosCtxs.delete(ctx));
+    if (ancs) ancs.app = new (require('../shared/ancsapp.js').AncsApp)({ ancs, server, paired: () => pairing.list(), mode: () => settings.ancs.mode });
+    server.on('closed', (ctx) => { if (ctx && P.isPhoneOs(ctx.os)) { batteryAlerts.end(ctx); if (!quitting) disconnectAlerts.end(ctx); } });
     server.on(`t:${P.T.PHONE_INFO}`, (msg, ctx) => {
       if (liveClient(ctx) && P.isPhoneOs(ctx.os)) batteryAlerts.info(msg, ctx);
     });
@@ -624,7 +723,7 @@ async function startHost(guest, tries = 0) {
     bleHost.on('change', pushState);
     discovery.extras.unshift(bleHost);
     blePhones = new BlePhones({ helper, server, hello: bleHost.info });
-    blePhones.on('change', pushState);
+    blePhones.on('change', () => { applyAncs(); pushState(); }); // a linked iPhone is ANCS's address source
     // A phone linked or gone: advertising follows (bleHostOn), after BlePhones has seen the event.
     helper.on('event', (name) => { if (name.startsWith('blp.')) bleHost.apply(); });
     setInterval(() => bleHost.apply(), 2000); // and a pipe our end closed (no event): apply() only compares when nothing changed
@@ -672,6 +771,9 @@ function startPhone(server, pairing) {
   phone = new Phone({ server: pl, raw: server, discovery, pairing });
   setupHub(pl);
   phone.on('change', pushState);
+  // Connect to a paired phone when it's nearby (General › Startup): only while this computer has no session.
+  require('../shared/autophone.js').autoPhone({ on: () => settings.net.autoPhone === true, nearby: () => phone.nearby(), changes: [discovery, phone], powerMonitor: require('electron').powerMonitor,
+    idle: () => !server.current && !server.phoneHolds() && !['connected', 'pairing'].includes(link.link.status.state), invite: (address) => discovery.invite(address, true) });
   // The phone's Keyboard page names this computer's hotkey (double-tap = everything back here).
   pl.on('client', (ctx) => P.isPhoneOs(ctx.os) && pl.sendToClient({ t: 'phone.mac', hotkey: P.hotkeyName(settings.keys.hotkey || P.HOTKEY_WIN, 'win').replace('Windows key', 'Super') }));
   phone.bridge = new PhoneBridge({ server: pl, phone, getSettings: () => settings, clipboard: clip });
@@ -704,6 +806,13 @@ function startPhone(server, pairing) {
   phone.bridge.on('popup', (kind, text) => hud.show(kind, text));
   phoneViews = new PhoneViews({ bridge: phone.bridge, phone, getSettings: () => settings, server: pl, fileSend: fileDrop });
   phoneViews.vcam = vcam;
+  // Each phone's Do Not Disturb, and near or away (shared/phonestate.js, docs/phone-state.md): it listens; nothing runs until a phone asks.
+  phoneState = new (require('../shared/phonestate.js').PhoneState)({
+    settings: () => settings, helper: () => helper, lock: () => proximityLock, onChange: pushState,
+    popup: (key, vars) => hud && hud.show('away', { key, vars }),
+  });
+  phoneState.add({ link: pl, phone, views: phoneViews });
+  server.on('forget', () => phoneState.forget());
   phoneServer = pl;
   loadDeck(); // the phones' Deck (General › Modules: not while it's off)
   loadNowPlaying(); // each only while it's on
@@ -722,6 +831,7 @@ function startPhone(server, pairing) {
   viaWifi(phoneViews, 'openScreen', 'phone');
   viaWifi(phoneViews, 'openApp', 'phone');
   // On Wi-Fi after Bluetooth, wireless debugging takes a moment more: the window opens once it's up.
+  phoneViews.hub = () => loadHub(); // its tray of photos and downloads (shared/phonetray.js)
   phoneViews.onNoAdb = (v) => {
     const c = pl.current;
     if (!c || c.os !== P.OS.ANDROID || !(c.transport === 'ble' || net.linked)) return false;
@@ -752,6 +862,7 @@ function loadNowPlaying() {
   const { NowPlaying } = require('../shared/nowplaying.js');
   nowPlaying = new NowPlaying({ server: phoneServer, cfg: () => settings.audio });
   nowPlaying.on('change', pushState);
+  nowPlaying.on('change', () => mediaTray.update()); // Audio › Media icon in the tray
   nowPlaying.apply();
   return nowPlaying;
 }
@@ -784,14 +895,32 @@ function loadCamera() {
   if (camShare || !settings.camera.on) return camShare;
   const { CamShare } = require('../shared/camshare.js');
   loadVcam();
-  const computer = () => link.status.state === 'connected' && !(link.current && link.current.os === P.OS.ANDROID);
+  const isComp = () => link.status.state === 'connected' && !(link.current && link.current.os === P.OS.ANDROID);
+  const isTv = () => !!(phoneServer && phoneServer.current && phone && phone.info && Array.isArray(phone.info.caps) && phone.info.caps.includes('tv'));
+  const computer = () => isComp() || isTv();
   camShare = new CamShare({
     getLanguage: () => i18n.locale,
-    link: { on: (t, fn) => link.on(t, fn), send: (m) => link.send(m), connected: computer, ble: () => !!(link.current && link.current.transport === 'ble'), closed: (fn) => link.on('closed', fn) },
+    link: {
+      on: (t, fn) => {
+        link.on(t, fn);
+        if (phoneServer) {
+          if (t === 'welcome') phoneServer.on(`t:${P.T.PHONE_INFO}`, (m) => m && Array.isArray(m.caps) && m.caps.includes('tv') && fn());
+          else phoneServer.on(`t:${t}`, (m) => isTv() && fn(m));
+        }
+      },
+      send: (m) => (isComp() ? link.send(m) : isTv() ? phoneServer.sendToClient(m) : false),
+      get current() { return isComp() ? link.current : null; },
+      connected: computer,
+      ble: () => !!(isComp() && link.current && link.current.transport === 'ble'),
+      closed: (fn) => {
+        link.on('closed', fn);
+        if (phoneServer) phoneServer.on('closed', fn);
+      },
+    },
     cfg: () => settings.camera,
     save: saveSettings,
     popup: (kind, text, presentation) => hud && hud.show(kind, presentation || text),
-    peerName,
+    peerName: () => (isComp() ? peerName() : (phoneServer && phoneServer.current && phoneServer.current.name) || peerName()),
     onChange: pushState,
   });
   camShare.sendPolicy(); // connected already: the other computer hears whether it's shared
@@ -942,6 +1071,7 @@ function loadTerminal() {
 
 function setupHub(pl) {
   phoneLink = pl;
+  if (fileRecv) fileRecv.peerId = () => (pl.current ? pl.current.deviceId : ''); // whose files they are (the phone window's tray)
   const anyOn = () => settings.hub.calls || settings.hub.messages || settings.hub.media || settings.hub.files || settings.hub.shareServe || settings.hub.tether || settings.hub.phoneNet || !!(settings.drive.folders || []).length; // shared folders: the phone's are served
   pl.on('client', (ctx) => P.isPhoneOs(ctx.os) && !hub && anyOn() && loadHub());
   // The phone shares a folder: loaded for it (its listener comes with it, so this one passes it on).
@@ -973,6 +1103,7 @@ function loadHub() {
     send: (paths, batch) => !!(fileDrop && fileDrop.sendBatch(paths, 'send', batch)), // Files: into a folder on the phone
     choose: () => require('electron').dialog.showOpenDialog(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, { properties: ['openFile', 'multiSelections'] }) // files only: with folders too it picks only folders here
       .then((r) => (r.canceled ? [] : r.filePaths)),
+    callSound: { adb: phone && phone.bridge.adb, serial: () => { const b = phone && phone.bridge; return (b && b.state === 'ready' && b.serial) || null; } }, // a call's sound over the connection (shared/callsound.js)
     tether: { adb: phone && phone.bridge.adb, cableSerial: (id) => wired && wired.cableSerial(id) }, // Internet over USB (shared/tether.js)
     phoneNet: { sysProxy: require('../shared/phonenet.js').systemProxy({ run: require('../shared/phonenet.js').runSync }), stateFile: path.join(app.getPath('userData'), 'phonenet-proxy.json') }, // the phone's internet here (shared/phonenet.js, #361)
     // Photo backup (Photos › settings, off): loaded only while it's on (shared/photo-backup.js).
@@ -992,14 +1123,16 @@ function loadHub() {
   hub.on('asked', () => { if (fileRecv) fileRecv.askedSends(); }); // its files come back as a Send (#239)
   hub.on('change', pushState);
   hub.on('data', (m) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send('hub', m));
+  hub.on('drag', (d) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.startDrag(d)); // out of Photos or Phone Files (shared/phoneout.js)
   const popup = () => {
-    if (!callwin && !hub.call) return;
+    if (!hub.call && ancsCalls && (ancsCalls.call || ancsCalls.ended)) return; // the iPhone's call has the window
+    if (!callwin && (!hub.call || hub.quietCall)) return; // quietCall: the phone's Do Not Disturb, followed here
     callwin = callwin || require('../shared/callwin.js');
     callwin.update(hub, { corner: 'top', open: goTab, getLanguage: () => i18n.locale });
   };
   hub.on('call', popup);
   // Calls › Pause what plays here: what plays on this computer pauses for a call (shared/callpause.js).
-  const callPause = new (require('../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, on: () => settings.hub.callPause === true });
+  const callPause = new (require('../shared/callpause.js').CallPause)({ media: () => pcNowRef && pcNowRef.media, on: () => settings.hub.callPause === true && !hub.quietCall });
   hub.on('call', (c) => callPause.onCall(c));
   hub.on('change', popup);
   if (phoneLink.current && P.isPhoneOs(phoneLink.current.os)) hub.started();
@@ -1148,6 +1281,18 @@ function setupNet(guest) {
 // network ends. Looking for devices (scanning) only while there's no session and the window is
 // open, or one just ended (shared/blepolicy.js).
 let bleEnded = 0; // when the last session ended
+// A linked iPhone's Bluetooth address (it advertises, we're its central — the role ANCS needs), '' when
+// there's none. ANCS over Bluetooth uses it; it never starts without one.
+function ancsAddr() {
+  if (!blePhones) return '';
+  const f = blePhones.list().find((x) => x.os === P.OS.IOS && blePhones.linked(x.id));
+  return f ? String(f.address || '').replace(/^ble:/, '') : '';
+}
+function ancsNear() {
+  if (!blePhones) return [];
+  return blePhones.list().filter((x) => x.os === P.OS.IOS).map((x) => ({ id: x.id, name: x.name || 'iPhone', linked: !!blePhones.linked(x.id) }));
+}
+function applyAncs() { if (ancs) ancs.setDevice(ancsAddr() || (settings.ancs.dev && settings.ancs.dev.addr) || ''); }
 const blePhonesOn = () => settings.net.ble !== false;
 const blePcsOn = () => settings.net.blePc === true;
 function bleNow() {
@@ -1171,7 +1316,7 @@ function bleHostOn() {
 
 function applyBle() {
   link.useBleInput(settings.net.bleInput === true); // Cursor › Mouse and keyboard over Bluetooth (shared/bleinput.js)
-  applyQuiet(bleQuiet({ on: settings.net.bleWifiOff && !settings.net.bleInput, current: () => link.current, onGroup: () => !!net && net.onGroup }));
+  applyQuiet(bleQuiet({ on: !iosNear() && settings.net.bleWifiOff && !settings.net.bleInput, current: () => link.current, onGroup: () => !!net && net.onGroup }));
   const p = bleNow();
   if (bleHost) bleHost.apply();
   if (bleOff) {
@@ -1194,11 +1339,18 @@ function applyBle() {
 
 // An iPhone or iPad as the session (its Bluetooth link is held through quiet: BleHost hold).
 const iosNow = () => !!link.current && link.current.os === P.OS.IOS;
+// …or one linked over Bluetooth: Bluetooth is never quieted for it (iOS ends its Wi-Fi in the background).
+const iosNear = () => iosNow() || (!!bleHost && bleHost.list().some((g) => g.os === P.OS.IOS)) || (!!blePhones && blePhones.list().some((f) => f.os === P.OS.IOS));
+// An iPhone in a session, told how this computer's Bluetooth is (ble.host; steady: Bluetooth stability over battery).
+function tellBleHost(ctx) { try { hostServer.send(ctx, { t: P.T.BLE_HOST, ads: true, ble: settings.net.ble !== false, steady: settings.net.bleSteady === true }); } catch (_) { /* gone */ } }
+// Every iPhone in a session: pair over Bluetooth now, or that's over (shared/ancsmanager.js bond).
+function tellBond(m) { for (const c of iosCtxs) { try { hostServer.send(c, { t: P.T.ANCS_BOND, ...m }); } catch (_) { /* gone */ } } }
 
 // No session, and an iPhone or iPad linked over Bluetooth (it links only to computers it's paired
 // with): invited now and then, which wakes TwinDesk there to come back (its Ble.swift).
 let iosInvitedAt = 0;
 function inviteIos() {
+  if (settings.ancs.mode === 'ancs' && settings.ancs.dev) return; // Bluetooth only: the app connects when it's opened there
   if (!bleHost || bleOff || link.current || Date.now() - iosInvitedAt < 20000) return;
   for (const g of bleHost.list()) {
     if (g.os !== P.OS.IOS) continue;
@@ -1236,7 +1388,9 @@ function lookForPhones() {
 function applyNet() {
   // Your own relay (shared/relay.js): started, changed or stopped with its setting.
   if (hostServer) require('../shared/relay.js').apply({ server: hostServer, fp: discovery && discovery.self && discovery.self.fp, relay: settings.net.relay, onState: () => pushState() });
+  for (const c of iosCtxs) tellBleHost(c);
   applyBle();
+  applyAncs(); // a toggled-off BLE path drops the iPhone's address, so ANCS stops with it
   pushState();
 }
 
@@ -1346,18 +1500,18 @@ let pushQueued = false;
 // File Shelf (shared/file-shelf.js): the last files received, opened from the tray or Files › Recent.
 // view 'recent' (the tray, Files › Recent) or 'shelf'; at: under the pointer (a shaken file drag).
 function showFileShelf(o = {}) {
-  if (!fileRecv || modulesAtStart.includes('files')) return;
+  if (!fileRecv || modulesAtStart.includes('files') || modulesAtStart.includes('fileshelf')) return;
   fileShelf ||= new (require('../shared/file-shelf.js').FileShelves)({ recent: () => (fileRecv && fileRecv.recent) || [], t,
     devices: () => { const v = link.snapshot().session; return v ? [{ id: 'peer', name: v.name || '', os: v.os || '' }] : []; },
     send: (paths) => fileDrop.send(paths), });
-  fileShelf.show({ view: o.view || 'recent', at: o.at });
+  fileShelf.show({ view: o.view || 'recent', at: o.at, add: o.add });
 }
 // File Sharing › File Shelf › Shake to open (shared/shelf-watch.js): made only once it has been on.
 let shelfWatcher = null;
 function applyShelfWatch() {
   if (!helper || (!shelfWatcher && settings.files.shelf !== true)) return;
   shelfWatcher ||= require('../shared/shelf-watch.js').shelfWatch({ helper: () => helper,
-    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: (at) => showFileShelf({ view: 'shelf', at }) });
+    on: () => settings.files.shelf === true && !modulesAtStart.includes('files') && !modulesAtStart.includes('fileshelf'), open: (at) => showFileShelf({ view: 'shelf', at }) });
   shelfWatcher.apply();
 }
 
@@ -1366,6 +1520,7 @@ function pushState() {
   pushQueued = true;
   setImmediate(() => {
     pushQueued = false;
+    if (quitting) return; // the window and its renderer are going away
     if (fileShelf) fileShelf.refresh(); // nothing while its window is closed
     applyShelfWatch(); // nothing while File Shelf's Shake to open is off
     const s = buildState();
@@ -1376,7 +1531,7 @@ function pushState() {
     const phase = s.pairing ? s.pairing.phase : null;
     if (phase === 'code' && lastPairPhase !== 'code') showMain(); // a code to compare: to the front
     lastPairPhase = phase;
-    if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('state', s);
+    if (mainWin && !mainWin.isDestroyed() && !mainWin.webContents.isDestroyed()) mainWin.webContents.send('state', s);
     updateTray(s);
   });
 }
@@ -1405,6 +1560,8 @@ function loadDrive() {
       send: (m) => link.send(m),
       session: () => link._fxSession(),
       peerName: () => peerName(),
+      peerId: () => link.current && link.current.deviceId,
+      isComputer: () => !(link.current && P.isPhoneOs(link.current.os)),
       setRequest: (fn) => { link.drive = fn; },
     },
     onChange: pushState,
@@ -1430,7 +1587,7 @@ function peerView() {
 function missing() {
   const m = [];
   if (session.type !== 'x11' && session.type !== 'wayland') m.push('session');
-  if (session.type === 'wayland' && !system.inputAccess().uinput) m.push('input');
+  if (session.type === 'wayland' && system.inputMissing(system.inputAccess())) m.push('input');
   if (fw.ok === false && !fw.checking) m.push('firewall');
   const h = kvm.view().helper;
   if (session.type === 'x11' && h && h !== 'starting') m.push('helper');
@@ -1443,7 +1600,8 @@ function setupShows(miss) {
     settings.setup.done = true;
     saveSettings();
   }
-  return miss.includes('session') || (!settings.setup.done && !fw.checking && miss.some((x) => !settings.setup.skipped.includes(x)));
+  return miss.includes('session') || (!settings.setup.done && !fw.checking && miss.some((x) => !settings.setup.skipped.includes(x)))
+    || (miss.includes('input') && !settings.setup.skipped.includes('input') && system.inputAccess().stale);
 }
 
 // General › Advanced › Engines in use (shared/engines.js), while connected. screenStats: the
@@ -1494,13 +1652,15 @@ function buildState() {
     web: web ? web.view() : { cfg: { ...settings.web }, devices: [] }, // TwinDesk Web
     vcam: vcam ? vcam.view() : { checked: true, supported: true, on: false },
     remote: phoneRemote ? phoneRemote.view : phoneServer ? REMOTE_OFF : null,
-    phoneMedia: nowPlaying ? nowPlaying.view : null,
+    phoneMedia: ancs ? ancs.phoneMedia(nowPlaying ? nowPlaying.view : null) : nowPlaying ? nowPlaying.view : null,
     btAudio: btAudio ? btAudio.view : null,
     rezume: rezume ? rezume.view : { ...settings.rezume, connected: false }, // ReZume tab (shared/rezume.js)
     ui: settings.ui,
     look: Look.view(settings.ui, null), // Linux has no system accent colour to read
     app: settings.app,
+    ports: require('../shared/ports.js').now(), // the ones this run uses (General › Advanced)
     proximityLockSupported: proximityLock?.supported === true,
+    phoneState: phoneState ? phoneState.view() : [],
     engines: enginesView(),
     version: app.getVersion(),
     about: about || (about = aboutInfo(app)), // About page: this app and this computer
@@ -1511,12 +1671,14 @@ function buildState() {
     session: { ...session, input: helper.backend || '', access: session.type === 'wayland' ? system.inputAccess() : null, inputNote, helperError: helper.error || '' },
     audio: { ...settings.audio, ...sound.view(), mic: mic ? mic.view() : null, own: ownSound ? ownSound.view() : null },
     pcScreen: pcScreen.view(),
-    files: { ...settings.files, ...fileDrop.view(), recent: fileRecv ? fileRecv.recent : [], received: receivedDir(settings, app.getPath('downloads')), smb: smb.view(), incoming: fileRecv.view(), drag: kvm.dragRecv.view(), macDrags: kvm.peerDrags, clip: fileClip.view(), session: session.type },
+    files: { ...settings.files, ...fileDrop.view(), transfers: fileQueue ? fileQueue.view : [], recent: fileRecv ? fileRecv.recent : [], received: receivedDir(settings, app.getPath('downloads')), smb: smb.view(), incoming: fileRecv.view(), drag: kvm.dragRecv.view(), macDrags: kvm.peerDrags, clip: fileClip.view(), session: session.type },
     terminal: { ...settings.terminal, ...(terminal ? terminal.view() : { status: 'off', message: '', command: 'ssh twindesk' }), installedKey: undefined, installedKeys: undefined, server: sshd.view() },
     apps: link.peerOs === P.OS.MAC ? apps.view() : peerApps.view(), // a PC's or Linux computer's apps come through peerapps.js
-    pcApps: pcApps.view(),
+    pcApps: { ...pcApps.view(), kdeMoves: !!kdeMoves?.component.ready,
+      kwin: kdeMoves?.component.view(), kdeError: kdeMoves?.error || '' },
     macApps: settings.macApps,
     notifs: { ...settings.notifs, ...notifs.view() },
+    ancs: ancs ? ancs.view(ancsNear()) : { ...settings.ancs, running: false },
     history: historyKeeper ? historyKeeper.view() : null,
     chats: chats ? chats.view() : null, // Messages' WhatsApp, Instagram… conversations
     startup: autostart.get(),
@@ -1528,11 +1690,11 @@ function buildState() {
     mount: { ...(phoneDrive ? phoneDrive.view : {}), on: settings.mount.on },
     drive: drive ? drive.view() : { on: false, folder: settings.drive.folder || path.join(os.homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder },
     folders: folders ? folders.view() : null, // File Sharing › Shared folders, and the Share folder sheet
-    pads: padShare ? padShare.view() : null, // Camera & Controller › Controller (shared/pad-share.js)
+    pads: padShare ? padShare.view() : null, // the Controller page (shared/pad-share.js)
     drop: drop ? drop.state() : null, // Drop (shared/drop-host.js): the page asks for the room when rev changes
     // Calls, Messages and Photos: the settings alone until the hub is loaded (setupHub).
     hub: hub ? hub.view : { ...settings.hub, connected: false },
-    net: { ...(net ? net.view : {}), relay: { ...require('../shared/relay.js').clean(settings.net.relay), ...require('../shared/relay.js').view() }, ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: settings.net.blePc, bleWifiOff: settings.net.bleWifiOff, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, fallback: settings.net.fallback === true, iface: settings.net.iface || '', ifaces: ifaceChoices() },
+    net: { ...(net ? net.view : {}), relay: { ...require('../shared/relay.js').clean(settings.net.relay), ...require('../shared/relay.js').view() }, ...hotspotView(), side: wifi ? wifi.side : null, location: false, ble: settings.net.ble, blePc: settings.net.blePc, autoPhone: settings.net.autoPhone === true, bleWifiOff: settings.net.bleWifiOff, bleSteady: settings.net.bleSteady === true, bleOff, radio: bleHost ? bleHost.radio : bleGuest ? bleGuest.state : 'off', transport: link.current ? link.current.transport : '', lan: lanType(link.current && link.current.address), tailscale: settings.net.tailscale !== false, tailnet: require('../shared/tailnet.js').mine(), bleInput: settings.net.bleInput === true, fallback: settings.net.fallback === true, keepDevice: settings.net.keepDevice === true, iface: settings.net.iface || '', ifaces: ifaceChoices() },
   };
 }
 
@@ -1589,10 +1751,16 @@ function onKvmChange() {
 
 // ---- firewall, open at login ----
 
+// ufw was fixed, and for the ports in use now.
+function fixedFor() {
+  const f = store.read('firewall.json', {});
+  return !!f.fixed && (f.ports || '47800/47801') === system.portsKey();
+}
+
 async function checkFirewall() {
   fw = { ...fw, checking: true };
   pushState();
-  fw = { ...(await system.checkFirewall(!!store.read('firewall.json', {}).fixed)), checking: false };
+  fw = { ...(await system.checkFirewall(fixedFor())), checking: false };
   pushState();
 }
 
@@ -1601,7 +1769,7 @@ async function fixFirewall() {
   pushState();
   try {
     await system.fixFirewall(fw.tool);
-    if (fw.tool === 'ufw') store.write('firewall.json', { fixed: true });
+    if (fw.tool === 'ufw') store.write('firewall.json', { fixed: true, ports: system.portsKey() });
     fw = { ...(await system.checkFirewall(true)), checking: false };
   } catch (e) {
     fw = { ...fw, checking: false, message: 'Not fixed: ' + e.message };
@@ -1667,6 +1835,10 @@ function statusLine(s) {
 
 // The main window exists only while it's open: closing it (to the tray) frees its page, about
 // 50-100 MB; opening it again makes it anew (showMain).
+// The window's and the taskbar's: General › Appearance › Logo.
+function windowIcon() { return Look.logoFile(path.join(__dirname, 'assets'), settings.ui.logo) || path.join(__dirname, 'assets', 'icon.png'); }
+function applyLogo() { if (mainWin && !mainWin.isDestroyed()) mainWin.setIcon(windowIcon()); }
+
 function createMainWindow(tab) {
   const b = settings.windows.main || {};
   mainWin = new BrowserWindow({
@@ -1677,8 +1849,8 @@ function createMainWindow(tab) {
     minWidth: 720,
     minHeight: 480,
     title: 'TwinDesk',
-    icon: path.join(__dirname, 'assets', 'icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#2b2b2e' : '#e9e9ee',
+    icon: windowIcon(),
+    backgroundColor: Look.ground(settings.ui, nativeTheme.shouldUseDarkColors),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload-app.js'),
@@ -1687,19 +1859,9 @@ function createMainWindow(tab) {
       sandbox: true,
     },
   });
-  mainWin.loadFile(path.join(__dirname, 'app.html'), { query: { language: i18n.locale, look: Look.style(settings.ui.style), off: Mods.offQuery({ off: modulesAtStart }) } });
+  mainWin.loadFile(path.join(__dirname, 'app.html'), { query: { language: i18n.locale, line: i18n.t('All your computers and phones as one workspace'), by: `${i18n.t('by inukaasith')}\nv${app.getVersion()}`, look: Look.style(settings.ui.style), backdrop: Look.backdrop(settings.ui.backdrop), accent: Look.view(settings.ui, systemPreferences).color, off: Mods.offQuery({ off: modulesAtStart }), ...(plugins && plugins.query()) } });
   const win = mainWin;
-  let shown = false;
-  const show = () => {
-    if (shown || win.isDestroyed()) return;
-    shown = true;
-    if (tab) win.webContents.send('go', tab);
-    win.show();
-    win.focus();
-  };
-  win.once('ready-to-show', show);
-  // Hidden-window painting can stall; a loaded page can already be shown on our background.
-  win.webContents.once('did-finish-load', show);
+  if (tab) win.webContents.once('did-finish-load', () => { if (!win.isDestroyed()) win.webContents.send('go', tab); });
   for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, () => applyBle()); // Bluetooth looks only while it's open
   win.on('show', () => lookForPhones());
   // No tray on this desktop: closing quits (window-all-closed), or nothing would bring it back.
@@ -1708,6 +1870,17 @@ function createMainWindow(tab) {
     if (mainWin === win) mainWin = null;
     applyBle();
   });
+  // As soon as its page is there, before the page's scripts have run: the first thing it paints is TwinDesk's icon
+  // (shared/boot.css), over which the rest loads.
+  let shown = false;
+  const show = () => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    win.show();
+    win.focus();
+  };
+  win.webContents.once('did-navigate', show);
+  win.webContents.once('did-finish-load', show);
 }
 
 // A new language restarts TwinDesk: every window then loads English and that language only
@@ -1721,6 +1894,20 @@ function saveBounds() {
   if (!mainWin || mainWin.isDestroyed() || mainWin.isMinimized()) return;
   settings.windows.main = mainWin.getNormalBounds();
   saveSettings();
+}
+
+// sms: and tel: links (shared/phonelinks.js; the desktop entry offers TwinDesk for them): Messages
+// with a new message to the number, or Calls with it ready. Nothing goes until the person sends.
+function openPhoneLink(argv) {
+  const l = require('../shared/phonelinks.js').fromArgv(argv);
+  if (!l) return false;
+  goTab(l.kind === 'tel' ? 'calls' : 'messages');
+  const wc = mainWin && !mainWin.isDestroyed() ? mainWin.webContents : null;
+  if (!wc) return true;
+  const send = () => { if (!wc.isDestroyed()) wc.send('phone-link', l); };
+  if (wc.isLoading()) wc.once('did-finish-load', () => setTimeout(send, 500)); // the page sets itself up first
+  else send();
+  return true;
 }
 
 function goTab(tab) {
@@ -1743,11 +1930,17 @@ function showUpdateWindow() {
   }
 }
 
+// In colour, or plain white (General › Appearance); drawn by shared/icon/make-tray.py.
+function trayIcon() {
+  const name = settings.ui.tray === 'plain' ? 'tray-plain' : 'tray';
+  const img = nativeImage.createFromPath(path.join(__dirname, 'assets', name + '.png'));
+  img.addRepresentation({ scaleFactor: 2, buffer: nativeImage.createFromPath(path.join(__dirname, 'assets', name + '@2x.png')).toPNG() });
+  return img;
+}
+
 function createTray() {
   try {
-    const img = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png'));
-    img.addRepresentation({ scaleFactor: 2, buffer: nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray@2x.png')).toPNG() });
-    tray = new Tray(img);
+    tray = new Tray(trayIcon());
   } catch (e) {
     console.error('[tray]', e.message); // no tray on this desktop: start TwinDesk again to show the window
     return;
@@ -1776,7 +1969,11 @@ function updateTray(s) {
   const found = s.found.filter((d) => !s.peer || d.id !== s.peer.id);
   const host = s.paired && s.paired.macName;
   const again = !connected && host && (s.link.state === 'stopped' || !!s.link.busy);
-  const key = JSON.stringify([name, again, away, pcApps ? pcApps.moved.size : 0, kvm.linked, kvm.paused, kvm.locked, kvm.mode, settings.keys.lockKeys, sharing, s.pcScreen.mode, watching, k.driveOther, k.beDriven, settings.clipboard.enabled,
+  const dev = require('../shared/traydevice.js').trayDevice({ // what this kind of device has
+    s, t, go: goTab, ring: () => devctl && devctl.do({ do: 'ring' }), ancsMedia: (a) => ancs && ancs.mediaControl(a), connectPhone: (id) => phone && phone.connect(String(id)),
+    setAncs: (v) => { settings.ancs = require('../shared/ancsmanager.js').merge(settings.ancs, v); saveSettings(); if (ancs) ancs.applySettings(); pushState(); },
+  });
+  const key = JSON.stringify([dev.key, name, again, away, pcApps ? pcApps.moved.size : 0, kvm.linked, kvm.paused, kvm.locked, kvm.mode, settings.keys.lockKeys, sharing, s.pcScreen.mode, watching, k.driveOther, k.beDriven, settings.clipboard.enabled,
     settings.audio.send, settings.app.hud, k.keyboard, settings.files.edgeDrag, settings.files.shortcuts, settings.files.copyKeys, rezumeItems().map((i) => i.label), found.map((d) => [d.id, d.name, d.os]), s.updates && s.updates.available && s.updates.latest]);
   if (key === trayKey) return;
   trayKey = key;
@@ -1789,6 +1986,7 @@ function updateTray(s) {
   };
   const kind = (os) => (os === 'mac' ? 'Mac' : os === 'linux' ? 'Linux' : os === 'ios' ? 'iPhone' : os === 'android' ? t('Phone') : 'PC');
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template({
+    device: dev.device, ancs: dev.ancs, extra: dev.extra,
     off: modulesAtStart, // General › Modules
     t,
     connected,
@@ -1844,6 +2042,8 @@ app.on('before-quit', () => {
   proximityLock?.shutdown();
   if (localApi) localApi.stop();
   batteryAlerts.reset();
+  disconnectAlerts.reset();
+  mediaTray.destroy();
   if (web) web.shutdown();
   if (mic) mic.shutdown();
   quitting = true;
@@ -1852,6 +2052,7 @@ app.on('before-quit', () => {
   if (discovery) discovery.stop();
   if (pcScreen) pcScreen.shutdown();
   if (pcApps) pcApps.shutdown();
+  kdeMoves?.shutdown();
   if (peerApps) peerApps.shutdown();
   desktopApps.shutdown();
   if (notifs) notifs.shutdown();
@@ -1865,6 +2066,7 @@ app.on('before-quit', () => {
   if (hub && hub.audio) hub.audio.stop(); // the phone's calls go back to it
   if (hub && hub.share) hub.share.stop();
   if (hub && hub.phoneNet) hub.phoneNet.close(); // this computer's proxy as it was (shared/phonenet.js)
+  if (ancsCalls) ancsCalls.stop();
   if (callwin) callwin.close();
   if (kvm) kvm.shutdown(); // gives back any captured input and stops the helper
   loopback.shutdown();
@@ -1872,3 +2074,4 @@ app.on('before-quit', () => {
 
 // Closing the main window only hides it while there is a tray; the app lives there until Quit.
 app.on('window-all-closed', () => { if (!tray) app.quit(); });
+IdleWindow.allowed = () => !!tray; // no tray: the last hidden window going would quit the app

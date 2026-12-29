@@ -7,7 +7,9 @@ const { BrowserWindow, ipcMain } = require('electron');
 const { EventEmitter } = require('events');
 const path = require('path');
 const P = require('../shared/protocol.js');
+const OnePort = require('../shared/oneport.js');
 const ScreenCodec = require('../shared/screencodec.js');
+const Idle = require('../shared/idlewindow.js');
 
 const T = P.T;
 
@@ -21,6 +23,7 @@ class Sender extends EventEmitter {
     this.ready = false;
     this.queue = [];
     this.counter = 0;
+    this.kdeFeeds = new Map();
     this.live = new Set(); // sessions started and not stopped
     this.detailOwners = new Map(); // physical socket for each Android full-screen viewer
     this.windows = new Set(); // the live sessions that are app windows (tagged win: 'send')
@@ -41,10 +44,20 @@ class Sender extends EventEmitter {
       if (m.t === T.RTC2_OFFER || m.t === T.RTC2_ICE) this.link.send(this.windows.has(m.session) ? { ...m, win: 'send' } : m);
     });
     ipcMain.on('sender-state', (e, s) => {
-      if (this._fromWin(e) && s && this.live.has(s.session)) this.emit('state', s.session, { status: String(s.status || ''), error: String(s.error || '') });
+      if (!this._fromWin(e) || !s || !this.live.has(s.session)) return;
+      if (s.status === 'live') this.kdeFeeds.get(s.session)?.refresh?.();
+      this.emit('state', s.session, { status: String(s.status || ''), error: String(s.error || '') });
     });
     ipcMain.on('sender-stats', (e, s) => {
-      if (this._fromWin(e) && s && this.live.has(s.session)) this.emit('stats', s.session, s);
+      if (!this._fromWin(e) || !s || !this.live.has(s.session)) return;
+      if (s.videoSent) this.kdeFeeds.get(s.session)?.sent?.();
+      this.emit('stats', s.session, s);
+    });
+    ipcMain.on('sender-frame', (e, session) => {
+      if (!this._fromWin(e)) return;
+      this.kdeFeeds.get(session)?.pull((frame) => {
+        if (this.live.has(session) && this._fromWin(e)) e.sender.send('sender', { t: 'frame', session, frame });
+      });
     });
     ipcMain.on('sender-ready', (e) => {
       if (!this._fromWin(e)) return;
@@ -57,12 +70,28 @@ class Sender extends EventEmitter {
   start(opts) {
     const session = ++this.counter;
     this.live.add(session);
+    Idle.cancel(this);
     const owner = opts.offer?.kind === 'screen' && linkOs(this.link) === P.OS.ANDROID && this.link.screenSocket?.();
     if (owner) this.detailOwners.set(session, owner);
     if (opts.offer && opts.offer.kind === 'window') this.windows.add(session);
     // codec: Share screen › Encoder (settings.pcScreen.codec, shared/screencodec.js), for every session.
+    if (opts.kdeWindow) {
+      const failed = (error) => {
+        if (!this.live.has(session)) return;
+        console.warn('[KDE windows] capture failed', session, error);
+        this.emit('state', session, { status: 'failed', error });
+      };
+      const feed = opts.kdeParent
+        ? this.kdeFeeds.get(opts.kdeParent).popup(opts.kdeWindow, failed)
+        : require('./kde/frames').capture(opts.kdeWindow, opts.fps, failed);
+      this.kdeFeeds.set(session, feed);
+    }
     this._toWin({ ...opts, detailSource: owner ? opts.detailSource : null, codec: ScreenCodec.mode(this.codec ? this.codec() : undefined), ice: this._ice(), t: 'start', session });
     return session;
+  }
+
+  windowGeometry(session, info) {
+    this.kdeFeeds.get(session)?.geometry(info);
   }
 
   // A window's picture cut by [left, right, top, bottom] px from now on (none: whole).
@@ -73,14 +102,17 @@ class Sender extends EventEmitter {
   // A phone on the USB cable: WebRTC through the relay (wired.js), else null.
   _ice() {
     const c = this.link.hosting && this.link.server && this.link.server.current;
-    return (c && c.ice) || null;
+    return (c && c.ice) || OnePort.of(this.link);
   }
 
   stop(session, tellMac = true) {
     if (!this.live.delete(session)) return;
+    this.kdeFeeds.get(session)?.stop();
+    this.kdeFeeds.delete(session);
     this.detailOwners.delete(session);
     const win = this.windows.delete(session);
     this._toWin({ t: 'stop', session });
+    if (!this.live.size) Idle.soon(this, () => this.live.size > 0, () => { this.ready = false; this.queue = []; }); // nothing sent for a while: no window kept
     if (tellMac && this.link.status.state === 'connected') this.link.send(win ? { t: T.RTC2_STOP, session, win: 'send' } : { t: T.RTC2_STOP, session });
   }
 
@@ -100,7 +132,7 @@ class Sender extends EventEmitter {
   _create() {
     this.ready = false;
     this.queue = [];
-    this.win = new BrowserWindow({
+    const win = this.win = new BrowserWindow({
       show: false,
       webPreferences: {
         preload: path.join(__dirname, 'preload-sender.js'),
@@ -111,7 +143,10 @@ class Sender extends EventEmitter {
       },
     });
     this.win.loadFile(path.join(__dirname, 'sender.html'));
-    this.win.on('closed', () => { this.win = null; this.ready = false; });
+    this.win.webContents.on('render-process-gone', () => {
+      for (const session of [...this.kdeFeeds.keys()]) this.emit('state', session, { status: 'failed', error: 'Window renderer stopped' });
+    });
+    win.on('closed', () => { if (this.win === win) { this.win = null; this.ready = false; } });
   }
 }
 

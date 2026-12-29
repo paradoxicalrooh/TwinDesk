@@ -17,6 +17,8 @@ struct Found: Identifiable, Equatable {
     var fp: String
     var lastSeen: Date
     var invited: Bool
+    // The same to look at: when it was last heard, every 2 s, isn't shown.
+    func same(_ o: Found) -> Bool { id == o.id && name == o.name && os == o.os && address == o.address && port == o.port && fp == o.fp && invited == o.invited }
 }
 
 final class Discovery {
@@ -30,10 +32,13 @@ final class Discovery {
     // need them and the computer lists a connected phone anyway. Back to 2 s as soon as it isn't.
     static let slowInterval: TimeInterval = 60
     private var slow = false // q only
-    private(set) var found: [String: Found] = [:] // q only; read with list()
+    private var found: [String: Found] = [:] { didSet { foundNow = found } } // q only; read with list()
     // Android phones with TwinDesk (their beacon's `ap`, Peer.swift): port is their phone server's
     // (`phost`), 0 while they don't host. They answer our probes; their beacons are broadcasts.
-    private var phones: [String: Found] = [:] // q only
+    private var phones: [String: Found] = [:] { didSet { phonesNow = phones } } // q only
+    // For the screen: it never waits for q, which sends up to a thousand packets as TwinDesk opens (sweep).
+    @Synced private var foundNow: [String: Found] = [:]
+    @Synced private var phonesNow: [String: Found] = [:]
     var peerOn: () -> Bool = { false }
     var peerPort: () -> UInt16 = { 0 } // ours while we host (Peer.swift), in our beacon as `phost`
     var onPeer: (Found, JSON) -> Void = { _, _ in } // another phone's peer.* (main)
@@ -44,6 +49,7 @@ final class Discovery {
     var onChange: () -> Void = {}
     var onInvite: (Found) -> Void = { _ in }
     var wantSweep: () -> Bool = { true } // not connected, or the app is open: look for computers
+    var free: () -> Bool = { false } // in no session (Core)
 
     func start() { q.async { self.open() } }
 
@@ -55,13 +61,13 @@ final class Discovery {
     }
 
     func list() -> [Found] {
-        q.sync { found.values.sorted { ($0.invited ? 0 : 1, $0.name) < ($1.invited ? 0 : 1, $1.name) } }
+        foundNow.values.sorted { ($0.invited ? 0 : 1, $0.name) < ($1.invited ? 0 : 1, $1.name) }
     }
 
-    func get(_ id: String) -> Found? { q.sync { found[id] } }
+    func get(_ id: String) -> Found? { foundNow[id] }
 
-    func phoneList() -> [Found] { q.sync { phones.values.sorted { $0.name < $1.name } } }
-    func phone(_ id: String) -> Found? { q.sync { phones[id] } }
+    func phoneList() -> [Found] { phonesNow.values.sorted { $0.name < $1.name } }
+    func phone(_ id: String) -> Found? { phonesNow[id] }
     func setPhonePort(_ id: String, _ address: String, _ port: UInt16) {
         q.async {
             guard var f = self.phones[id] else { return }
@@ -156,9 +162,9 @@ final class Discovery {
     }
 
     private func sweep() {
-        let p = probeMsg()
+        guard let p = encodeJSON(probeMsg()).map({ Array($0.utf8) }) else { return } // once for all of them
         for i in Self.interfaces() {
-            for a in i.hosts where a != i.address { send(p, to: a) }
+            for a in i.hosts where a != i.address { send(p, to: a, port: Proto.discoveryPort) }
         }
     }
 
@@ -166,6 +172,7 @@ final class Discovery {
         let me = self_()
         var m: JSON = ["t": Proto.T.beacon, "v": Proto.version, "id": me.id, "name": me.name, "os": Proto.os,
                        "role": "guest", "port": Int(Proto.port), "fp": ""]
+        if free() { m["free"] = 1 } // in no session: a computer may connect by itself (shared/autophone.js there)
         if peerOn() { m["ap"] = 1; let p = peerPort(); if p > 0 { m["phost"] = Int(p) } } // a phone for other phones
         return m
     }
@@ -174,12 +181,16 @@ final class Discovery {
 
     private func send(_ m: JSON, to address: String, port: UInt16 = Proto.discoveryPort) {
         guard fd >= 0, let text = encodeJSON(m) else { return }
+        send(Array(text.utf8), to: address, port: port)
+    }
+
+    private func send(_ bytes: [UInt8], to address: String, port: UInt16) {
+        guard fd >= 0 else { return }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
         guard inet_pton(AF_INET, address, &addr.sin_addr) == 1 else { return }
-        let bytes = Array(text.utf8)
         _ = withUnsafePointer(to: &addr) { p in
             p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                 bytes.withUnsafeBufferPointer { b in sendto(fd, b.baseAddress, b.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size)) }
@@ -221,6 +232,7 @@ final class Discovery {
             return
         }
         guard t == Proto.T.beacon || t == Proto.T.invite else { return }
+        if t == Proto.T.invite, m.int("auto") == 1, !free() { return } // nobody pressed Connect there, and we have a session
         let os = m.str("os").isEmpty ? "mac" : m.str("os")
         if os == "android" || os == Proto.os { // a phone for other phones (Peer.swift)
             guard t == Proto.T.beacon, m.int("ap") == 1, peerOn() else { return }

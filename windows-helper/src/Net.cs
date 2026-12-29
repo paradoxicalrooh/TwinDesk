@@ -6,6 +6,7 @@
 //     events ble.state, ble.guest, ble.open, ble.data, ble.close, ble.gone, ble.sent
 //   Guest (this PC connects to a host): bleScan {on}, bleOpen {dev, hello}, bleSend, bleClose {dev}
 //     events ble.state, ble.found {dev, info}, ble.invite, ble.opened, ble.data, ble.close, ble.gone, ble.sent
+//   Near (a beacon the phone measures, Near.cs): bleNear {on, token}; event ble.near {state}
 //   Phones (they advertise, we connect; the link stays up between pipes): blpScan {on},
 //     blpLink {dev, hello}, blpOpen {dev}, blpEnd {dev}, blpSend {dev, data}, blpDrop {dev}
 //     events blp.found {dev, info}, blp.linked, blp.want, blp.opened, blp.data, blp.close, blp.gone, blp.sent
@@ -26,6 +27,7 @@ namespace MacShare
         static BleGuest guest;
         static BleGuest phones;
         static WfdHost wfd;
+        static NearBeacon near; // made at its first bleNear
 
         public static void Event(string name, string dev, string key, object value)
         {
@@ -73,7 +75,7 @@ namespace MacShare
         // True when the line was one of ours.
         public static bool Handle(string line)
         {
-            if (line.IndexOf("\"cmd\":\"ble", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"blp", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"wfd", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"a2dp", StringComparison.Ordinal) < 0) return false;
+            if (line.IndexOf("\"cmd\":\"ble", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"blp", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"wfd", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"a2dp", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"ancs", StringComparison.Ordinal) < 0 && line.IndexOf("\"cmd\":\"pbap", StringComparison.Ordinal) < 0) return false;
             Dictionary<string, object> m;
             try { m = Json.Parse(line); }
             catch (Exception) { return true; }
@@ -88,7 +90,8 @@ namespace MacShare
                 {
                     case "bleStart":
                         string info = Json.Str(m, "info", "{}");
-                        Async(id, async () => { await host.Start(info); return null; });
+                        bool persist = Json.Bool(m, "persist", false);
+                        Async(id, async () => { await host.Start(info, persist); return null; });
                         break;
                     case "bleStop": host.Stop(); Reply(id, null); break;
                     case "bleHold": host.Hold(Json.Bool(m, "advertise", false)); Reply(id, null); break;
@@ -97,10 +100,16 @@ namespace MacShare
                         byte[] data = Convert.FromBase64String(Json.Str(m, "data", ""));
                         if (!host.Send(dev, data)) guest.Send(dev, data);
                         break;
+                    case "bleNear": // the near beacon (Near.cs)
+                        bool nearOn = Json.Bool(m, "on", false);
+                        if (near == null) near = new NearBeacon();
+                        Async(id, () => near.Set(nearOn, Json.Str(m, "token", "")));
+                        break;
                     case "bleScan": guest.Scan(Json.Bool(m, "on", false)); Reply(id, null); break;
                     case "bleOpen": guest.Open(dev, Json.Str(m, "hello", "{}")); Reply(id, null); break;
                     case "bleClose": guest.Close(dev); Reply(id, null); break;
                     case "blpScan": phones.Scan(Json.Bool(m, "on", false)); Reply(id, null); break;
+                    case "blpLook": phones.Look(dev); Reply(id, null); break; // a paired iPhone's app, not advertising
                     case "blpLink": phones.Open(dev, Json.Str(m, "hello", "{}"), false); Reply(id, null); break;
                     case "blpOpen": phones.OpenPipe(dev); Reply(id, null); break;
                     case "blpEnd": phones.EndPipe(dev); Reply(id, null); break;
@@ -142,6 +151,21 @@ namespace MacShare
                         Async(id, () => A2dp.Open(a2dpId));
                         break;
                     case "a2dpClose": A2dp.Close(); Reply(id, null); break;
+                    // An iPhone's notifications, calls, now-playing and battery over Bluetooth (Ancs.cs).
+                    case "ancsStart":
+                        Ancs.Start(Json.Str(m, "addr", ""), Json.Bool(m, "notif", false), Json.Bool(m, "call", false), Json.Bool(m, "media", false), Json.Bool(m, "battery", false));
+                        Reply(id, null); break;
+                    case "pbapPull": Pbap.Pull(Json.Str(m, "name", ""), Json.Str(m, "what", "pb")); Reply(id, null); break; // an iPhone's contacts and call history (Pbap.cs)
+                    case "mapList": case "mapSend": Map.Run(m, cmd == "mapSend"); Reply(id, null); break; // its texts, answered (Map.cs)
+                    case "ancsStop": Ancs.Stop(); Reply(id, null); break;
+                    case "ancsCaps": Ancs.Caps(); Reply(id, null); break;
+                    case "ancsFind": Ancs.Find(); Reply(id, null); break;
+                    case "ancsBond": // the pairing itself (Bond.cs): key: the TwinDesk app on the iPhone; watch: no app
+                        if (Json.Bool(m, "watch", false)) Bond.Watch(); else Bond.Start(Json.Str(m, "key", ""));
+                        Reply(id, null);
+                        break;
+                    case "ancsBondStop": Bond.Stop(); Reply(id, null); break;
+                    case "ancsWrite": Ancs.Write(Json.Str(m, "uuid", ""), Convert.FromBase64String(Json.Str(m, "data", ""))); break;
                     default: Fail(id, "unknown cmd " + cmd); break;
                 }
             }
@@ -155,6 +179,7 @@ namespace MacShare
             try { if (guest != null) guest.StopAll(); } catch (Exception) { }
             try { if (phones != null) phones.StopAll(); } catch (Exception) { }
             try { if (wfd != null) wfd.Stop(); } catch (Exception) { }
+            try { Ancs.Stop(); } catch (Exception) { }
         }
     }
 }

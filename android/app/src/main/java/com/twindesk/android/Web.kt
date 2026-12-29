@@ -19,8 +19,10 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import org.json.JSONObject
 
-class WebHost(ctx: Context, page: String, private val core: Core, private val onEvent: (String, JSONObject?) -> Unit = { _, _ -> }) {
+class WebHost(ctx: Context, page: String, private val core: Core, private val over: Boolean = false, private val onEvent: (String, JSONObject?) -> Unit = { _, _ -> }) {
     private val main = Handler(Looper.getMainLooper())
+    // Set: what the page sends goes here instead of to the computer (an app window, PcApps.kt, adds its wid).
+    @Volatile var outbound: ((JSONObject) -> Unit)? = null
     private var ready = false
     private val queue = mutableListOf<JSONObject>()
     private val videoDecoders by lazy {
@@ -30,11 +32,13 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
 
     @SuppressLint("SetJavaScriptEnabled")
     val view: WebView = WebView(ctx).apply {
+        // As tall as its place: without this a page's own height (vh) is 0 in Compose, and all it puts by it is at the top (#872).
+        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = true
         settings.domStorageEnabled = false
-        setBackgroundColor(android.graphics.Color.BLACK)
+        setBackgroundColor(if (over) android.graphics.Color.TRANSPARENT else android.graphics.Color.BLACK)
         isFocusable = true
         isFocusableInTouchMode = true
         webChromeClient = object : WebChromeClient() {
@@ -55,19 +59,24 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         // The pages' text in the app's language (I18n.kt); vars: a JSON object for its {name} parts.
         @JavascriptInterface fun lang(): String = I18n.lang
 
+        // Shown over the computer's screen (ViewerActivity's On-screen gamepad): remote.html is see-through.
+        @JavascriptInterface fun over(): Boolean = over
+
         @JavascriptInterface fun tr(text: String, vars: String): String {
             val o = runCatching { JSONObject(vars) }.getOrNull() ?: JSONObject()
             return com.twindesk.android.tr(text, *o.keys().asSequence().map { it to o.opt(it) }.toList().toTypedArray())
         }
 
         @JavascriptInterface fun send(json: String) {
-            runCatching { core.send(JSONObject(json)) }
+            runCatching { JSONObject(json).let { m -> outbound?.invoke(m) ?: core.send(m) } }
         }
         // A pointer move or a wheel step (remote.js, viewer.js), many a second: written straight to the
         // socket (Link.sendMove), with no JSON string from the page and no JSONObject to parse and
         // write out again for each one. kind: 0 remote.mm {dx: a, dy: b, smooth}, 1 remote.wh {dx, dy},
         // 2 in.mm {x: a, y: b}.
         @JavascriptInterface fun move(kind: Int, a: Double, b: Double, smooth: Boolean) {
+            val out = outbound
+            if (out != null) { if (kind == 2) out(msg("in.mm", "x" to a, "y" to b)); return }
             core.link.sendMove(kind, a, b, smooth)
         }
         @JavascriptInterface fun ready() = main.post {
@@ -113,6 +122,8 @@ class WebHost(ctx: Context, page: String, private val core: Core, private val on
         }.let { }
         // The gamepad's layout (Edit): where each control is, its size, hidden ones, extra buttons.
         @JavascriptInterface fun setLayout(json: String) = main.post { core.remote.setLayout(json) }.let { }
+        // How solid the On-screen gamepad is (its Edit's slider), in percent.
+        @JavascriptInterface fun setOpacity(percent: Int) = main.post { core.remote.setOverOpacity(percent) }.let { }
         // The gamepad's state, as a Bluetooth gamepad (BtPad: remote.html while a computer is connected to it).
         @JavascriptInterface fun pad(b: Int, lx: Double, ly: Double, rx: Double, ry: Double, lt: Double, rt: Double) {
             if (core.btPadMade) core.btPad.pad(b, lx, ly, rx, ry, lt, rt)
@@ -695,8 +706,8 @@ class Screen(core: Core) : Feature(core) {
             "already" -> tr("Already on this desktop")
             "switching" -> tr("Switching to {name}", "name" to shown)
             "showing" -> tr("Showing {name}", "name" to shown)
-            "gone" -> tr("Showing {name}. That desktop isn’t on this screen anymore.", "name" to shown)
-            "wait" -> tr("The picture hasn’t caught up with this screen yet")
+            "gone" -> tr("Showing {name}. Desktop moved.", "name" to shown)
+            "wait" -> tr("Waiting for the picture")
             "timeout" -> tr("The screen didn’t change")
             "late" -> tr("Showing {name}. The desktop was not changed.", "name" to shown)
             "display" -> tr("That screen is no longer the one being shown")
@@ -739,16 +750,16 @@ class Screen(core: Core) : Feature(core) {
     }
 
     private fun spaceWhy(why: String, edge: String): String = when {
-        why == "accessibility" -> tr("Mission Control’s accessibility status can’t be read, so remote control stays paused until it can. Touches are not sent.")
-        why == "overview" -> tr("Remote control stays paused while Mission Control is open, so touches are not sent into it.")
+        why == "accessibility" -> tr("Mission Control state unknown. Control paused.")
+        why == "overview" -> tr("Control paused during Mission Control.")
         why == "input" -> tr("The Mac isn’t taking input right now")
         why == "unauthorized" || why == "stale" -> tr("The Mac didn’t accept that desktop change")
         why == "display" -> tr("That screen is no longer the one being shown")
-        why == "spans" -> tr("macOS keeps these displays on the same desktops, so this screen can’t change desktop by itself")
-        why == "composed" -> tr("macOS is still showing windows from another desktop, so this screen can’t change desktop yet")
+        why == "spans" -> tr("Displays share Spaces. Can’t switch alone.")
+        why == "composed" -> tr("Desktop switch pending")
         why == "edge" && edge == "first" -> tr("Already on the first desktop")
         why == "edge" && edge == "last" -> tr("Already on the last desktop")
-        why == "unavailable" || why == "target" -> tr("This Mac can’t change the desktop on the screen being shown")
+        why == "unavailable" || why == "target" -> tr("Desktop switching not available on this screen")
         else -> tr("Couldn’t change the desktop")
     }
 
@@ -878,6 +889,12 @@ class Screen(core: Core) : Feature(core) {
 // The Mac's sound here (audio m2w): a page in a WebView with no window answers its offers.
 class MacSound(core: Core) : Feature(core) {
     private var host: WebHost? = null
+    // A headset connected or gone while a computer is: it hears of it (#764).
+    private val speakers = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) = sendOuts()
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) = sendOuts()
+    }
+    @Volatile private var saidOuts = ""
     @Volatile var playing = false; private set
 
     fun sendPolicy() {
@@ -910,15 +927,24 @@ class MacSound(core: Core) : Feature(core) {
             outs.put(JSONObject().put("id", "android:" + d.type + ":" + d.id).put("name", name.take(120)).apply { if (i == 0) put("def", true) })
         }
         val def = outs.getJSONObject(0).getString("id")
+        if (outs.toString() == saidOuts) return
+        saidOuts = outs.toString()
         core.send(JSONObject().put("t", "audio.outs").put("outs", outs).put("route", org.json.JSONArray().put(JSONObject().put("id", def).put("vol", 1))).put("lat", 0))
     }
 
     override fun onWelcome(host: Host) {
         sendPolicy()
+        saidOuts = ""
         sendOuts()
+        val am = core.ctx.getSystemService(android.media.AudioManager::class.java) ?: return
+        am.unregisterAudioDeviceCallback(speakers)
+        am.registerAudioDeviceCallback(speakers, android.os.Handler(android.os.Looper.getMainLooper()))
     }
 
-    override fun onClosed() = stop()
+    override fun onClosed() {
+        core.ctx.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(speakers)
+        stop()
+    }
 
     private fun stop() {
         host?.destroy()
@@ -965,7 +991,7 @@ class WifiFast(ctx: Context) {
 
 // The phone's turning, for remote.html (tdMotion): the gyroscope's radians about the phone's x, y and z
 // added up between calls (about every 12 ms), and which way is up (gravity, a unit vector), all in
-// the phone's frame. "null" when there's no gyroscope.
+// the phone's frame; last, the seconds they were added up over. "null" when there's no gyroscope.
 class Motion(ctx: Context, private val out: (String) -> Unit) : android.hardware.SensorEventListener {
     private val sm = ctx.getSystemService(android.hardware.SensorManager::class.java)
     private val gyro = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)
@@ -975,6 +1001,7 @@ class Motion(ctx: Context, private val out: (String) -> Unit) : android.hardware
     private var last = 0L
     private var lastOut = 0L
     private val a = DoubleArray(3)
+    private var span = 0.0
     private val up = doubleArrayOf(0.0, 0.0, 1.0)
 
     fun start() {
@@ -998,15 +1025,16 @@ class Motion(ctx: Context, private val out: (String) -> Unit) : android.hardware
         }
         if (last != 0L) {
             val dt = (e.timestamp - last) / 1e9
-            if (dt > 0 && dt < 0.1) for (i in 0..2) a[i] += v[i] * dt
+            if (dt > 0 && dt < 0.1) { for (i in 0..2) a[i] += v[i] * dt; span += dt }
         }
         last = e.timestamp
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastOut < 12) return
         lastOut = now
         val f = { d: Double -> String.format(java.util.Locale.ROOT, "%.6f", d) }
-        out("${f(a[0])},${f(a[1])},${f(a[2])},${f(up[0])},${f(up[1])},${f(up[2])}")
+        out("${f(a[0])},${f(a[1])},${f(a[2])},${f(up[0])},${f(up[1])},${f(up[2])},${f(span)}")
         a.fill(0.0)
+        span = 0.0
     }
 
     override fun onAccuracyChanged(s: android.hardware.Sensor?, acc: Int) {}

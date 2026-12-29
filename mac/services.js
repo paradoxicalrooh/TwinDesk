@@ -30,7 +30,7 @@ const { Wake } = require('./wake');
 const { AppSend } = require('./appsend');
 const store = require('./store');
 
-function startServices({ server, getSettings, pushState, onHelperReady, clipboardPair }) {
+function startServices({ server, getSettings, pushState, shown = () => true, onHelperReady, clipboardPair }) {
   const s = getSettings;
   server.setMaxListeners(50); // one 'client'/'closed' listener per feature
   const helper = new Helper();
@@ -65,8 +65,11 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
   });
 
   const clipboard = new Clipboard(server, helper, s, clipboardPair);
-  const drop = new Drop({ server, helper, displays, getSettings: s });
-  const fileSend = new FileSend(server, s, { outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json') });
+  // The queue of files, both ways (File Sharing › Transfers, shared/transfers.js).
+  const transfers = require('../shared/transfers.js').setup({ data: require('electron').app.getPath('userData'), shell: require('electron').shell, onChange: pushState, shown });
+  const drop = new Drop({ server, helper, displays, getSettings: s, tx: transfers.tx, partials: transfers.partials });
+  const fileSend = new FileSend(server, s, { outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'), tx: transfers.tx });
+  const fileQueue = transfers.list(fileSend, () => [drop]);
   kvm = new Kvm({ server, helper, getSettings: s, clipboard, input, drop, fileSend });
   require('../shared/applog.js').linkStats(() => kvm.linkSample()); // the link's line in the log every 30 s
   const terminal = new Terminal(server, s);
@@ -82,6 +85,27 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
   const pcView = new PcView({ server, getSettings: s, saveSettings: () => store.saveSettings(s()) });
   const pcApps = new PcApps({ server, getSettings: s });
   const notifs = new Notifs({ server, helper, getSettings: s, saveSettings: () => store.saveSettings(s()) });
+  // An iPhone's own notifications, incoming calls, now-playing and battery over Bluetooth (ANCS, no app
+  // on the phone; shared/ancsmanager.js + mac-helper Ancs.swift). Off by default. The Mac is the GATT
+  // central, which needs the iPhone's CoreBluetooth identifier; until one is known setDevice('') keeps
+  // it a no-op, so it never touches a phone that isn't using it.
+  const ancs = new (require('../shared/ancsmanager.js').Ancs)({
+    helper, getSettings: s,
+    sinks: {
+      notif: (item) => notifs.showPhone(item, (server.current && server.current.name) || 'iPhone'),
+      call: () => ancsCalls.ring(),
+    },
+    onChange: pushState,
+    selfRetry: true, // Ancs.swift
+    save: (dev) => { const was = s().ancs.dev; if (was && was.addr === dev.addr && was.name === dev.name) return; s().ancs.dev = dev; store.saveSettings(s()); },
+  });
+  // Its calls in the call window: who, Answer and Decline (shared/ancscall.js).
+  const ancsCalls = new (require('../shared/ancscall.js').AncsCalls)({ ancs, show: (h) => require('../shared/callwin.js').update(h, { corner: 'top', open: () => {}, getLanguage: () => s().ui.language || 'en' }), close: () => require('../shared/callwin.js').close() });
+  // The link's true state, for the view: the Mac can't name the iPhone the way Windows/Linux do (it has
+  // no central-role scan for phones), so the manager runs with a placeholder address and Ancs.swift finds
+  // an already-connected iPhone itself (retrieveConnectedPeripherals, no scanning). ancs.ready/closed tell
+  // us whether it actually came up.
+  ancs.setDevice('00000000-0000-0000-0000-000000000000'); // placeholder: Ancs.swift self-discovers the iPhone
   // History › Keep history: the clipboard's and notifications' history kept, encrypted (shared/histkeeper.js).
   const history = new (require('../shared/histkeeper.js').HistoryKeeper)({ dir: require('electron').app.getPath('userData'), clip: clipboard, notifs, changed: pushState });
   const fileClip = new FileClip({ server, helper, fileSend, drop, getSettings: s });
@@ -133,7 +157,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
 
   return {
     ownSound,
-    helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, smb, apps, sshClient, audio, pcView, pcApps, hub, fileSend, notifs, history, fileClip, wake, appSend, updateAwake,
+    helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, smb, apps, sshClient, audio, pcView, pcApps, hub, fileSend, fileQueue, notifs, history, fileClip, wake, appSend, updateAwake, ancs,
     shutdown() {
       pcView.shutdown();
       pcApps.shutdown();

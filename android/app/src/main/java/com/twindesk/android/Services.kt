@@ -30,12 +30,17 @@ class TwinService : Service() {
         // Closed (Exit, or for a banking app) and Android started the service again by itself:
         // no "Ready to connect", it stops at once. Opening TwinDesk (Core.wake) clears this.
         if (closed(core)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+        if (!closed(core)) core.notifs.requestRebindSoon()
+        core.widgets.changed() // back after Android ended the process: the home screen has a picture of before
     }
 
     private fun closed(core: Core) = core.store.flag("exited", false) || core.bank.pending
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
         if (closed(Core.get(this))) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId); START_NOT_STICKY } else START_STICKY
+
+    // The phone's dark theme: the home screen widgets on Android 10 and 11 (Widgets.kt; nothing without one).
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Core.get(this).widgets.changed()
 
     // Swiped away from Recents with General › Run in the background off: TwinDesk stops, as Exit does.
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -50,7 +55,8 @@ class TwinService : Service() {
     }
 
     companion object {
-        @Volatile private var running = false
+        @Volatile var running = false
+            private set
 
         fun start(ctx: Context) {
             Core.wake(ctx)
@@ -79,6 +85,8 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (running === this) running = null
+        runCatching { Core.get(this).notifs.requestRebind() } // still allowed: Android let go of it by itself (#675)
+        runCatching { Core.get(this).changed() }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -93,6 +101,8 @@ class NotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
         running = this
         runCatching { Core.get(this).nowPlaying.retry() }
+        runCatching { Core.get(this).info.sendInfo(false) } // nothing when it said so already
+        runCatching { Core.get(this).changed() }
     }
 }
 
@@ -117,6 +127,8 @@ class ActionReceiver : BroadcastReceiver() {
             FILES_CANCEL -> core.files.cancel(arg) // a transfer's notification: Cancel
             FILES_PAUSE -> core.files.pause(arg) // … Pause (Send files): the rest waits on the Files page
             LOCK_PC -> core.dev.ask("lock")
+            PLUGIN_ALLOW -> core.pluginPages.answer(arg, true) // a plugin's question (PluginPages.kt)
+            PLUGIN_DENY -> core.pluginPages.answer(arg, false)
             PAIR_CODE -> {
                 val code = android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence("code")?.toString() ?: ""
                 core.adb.sendPairCode(code)
@@ -140,6 +152,8 @@ class ActionReceiver : BroadcastReceiver() {
         const val PC_MEDIA = "com.twindesk.android.PC_MEDIA"
         const val RING_PC = "com.twindesk.android.RING_PC"
         const val LOCK_PC = "com.twindesk.android.LOCK_PC"
+        const val PLUGIN_ALLOW = "com.twindesk.android.PLUGIN_ALLOW"
+        const val PLUGIN_DENY = "com.twindesk.android.PLUGIN_DENY"
         const val FILES_CANCEL = "com.twindesk.android.FILES_CANCEL"
         const val FILES_PAUSE = "com.twindesk.android.FILES_PAUSE"
     }
@@ -206,6 +220,49 @@ class ClipTile : TileService() {
             @Suppress("DEPRECATION")
             startActivityAndCollapse(i)
         }
+    }
+}
+
+// Quick Settings: straight to Files, to send or flick one.
+class FilesTile : TileService() {
+    override fun onClick() {
+        val i = Intent(this, MainActivity::class.java).putExtra("tab", "Files").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (android.os.Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(android.app.PendingIntent.getActivity(this, 3, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+        else @Suppress("DEPRECATION") startActivityAndCollapse(i)
+    }
+}
+
+// Quick Settings: TwinDesk on or off in one tap. Off is Exit (below); on starts it again as opening the
+// app does (Core.wake), without opening it. Where Android won't let a tile start the service, the app opens.
+class PowerTile : TileService() {
+    private fun on(core: Core) = TwinService.running && !core.store.flag("exited", false)
+
+    override fun onStartListening() {
+        val core = Core.get(this)
+        val active = on(core)
+        qsTile?.apply {
+            state = if (active) android.service.quicksettings.Tile.STATE_ACTIVE else android.service.quicksettings.Tile.STATE_INACTIVE
+            subtitle = if (active) tr("On") else tr("Off")
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        val core = Core.get(this)
+        if (on(core)) {
+            qsTile?.apply { state = android.service.quicksettings.Tile.STATE_INACTIVE; subtitle = tr("Off"); updateTile() }
+            exitTwinDesk(this, core)
+            return
+        }
+        Core.wake(this)
+        val started = runCatching { startForegroundService(Intent(this, TwinService::class.java)) }.isSuccess
+        if (started) {
+            qsTile?.apply { state = android.service.quicksettings.Tile.STATE_ACTIVE; subtitle = tr("On"); updateTile() }
+            return
+        }
+        val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (android.os.Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(android.app.PendingIntent.getActivity(this, 2, i, android.app.PendingIntent.FLAG_IMMUTABLE))
+        else @Suppress("DEPRECATION") startActivityAndCollapse(i)
     }
 }
 

@@ -11,13 +11,13 @@ const { spawn } = require('child_process');
 const R = require('../relay.js');
 
 const PORT = 47000 + Math.floor(Math.random() * 900);
-const KEY = 'test-key-123';
+const KEY = 'test key 123'; // a space in it: the relay and TwinDesk clean it the same way, so it still matches
 
 function client(id, key, send) {
   return new Promise((resolve) => {
     const s = net.connect({ host: '127.0.0.1', port: PORT });
     let got = '';
-    s.on('connect', () => s.write(`TDR1 join ${id} ${key}\n`));
+    s.on('connect', () => s.write(`TDR1 join ${id} ${R.cleanKey(key)}\n`)); // as a phone does: the key it was told, cleaned
     s.on('data', (d) => {
       got += d.toString();
       if (got.startsWith('ok\n') && send) { const x = send; send = null; s.write(x); }
@@ -60,7 +60,25 @@ function client(id, key, send) {
     assert.strictEqual(await failed, 'The relay’s key is wrong');
     bad.stop();
 
+    // A phone waiting when the computer's control connection drops is offered again when the
+    // computer reconnects, not left to time out.
     host.stop();
+    const ctl = net.connect({ host: '127.0.0.1', port: PORT });
+    let ctlGot = '';
+    ctl.on('data', (d) => { ctlGot += d; });
+    ctl.on('error', () => {});
+    await new Promise((r) => ctl.once('connect', r));
+    ctl.write(`TDR1 host ${id} ${R.cleanKey(KEY)}\n`);
+    const phone = client(id, KEY, 'again');
+    for (let i = 0; i < 100 && !/call \d+/.test(ctlGot); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.match(ctlGot, /call \d+/, 'the first control connection got the call');
+    ctl.destroy(); // dropped before taking it
+    await new Promise((r) => setTimeout(r, 100));
+    const host2 = new R.RelayHost({ server: { https: stub }, addr: `127.0.0.1:${PORT}`, key: KEY, id });
+    host2.start();
+    assert.strictEqual(await phone, 'ok\necho:again');
+    host2.stop();
+
     stub.close();
     console.log('relay: ok');
   } finally {

@@ -15,6 +15,8 @@
 const { WheelScale } = require('../../shared/wheelscale.js');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
+const { flickOff } = require('../../shared/flick-land.js');
+const { Silence } = require('../../shared/silence.js');
 const { CapsSync } = require('../../shared/capsync.js');
 const E = require('../../shared/kvm-edges.js');
 const blepipe = require('../../shared/blepipe.js');
@@ -23,6 +25,7 @@ const { LaneMesh, LANE_TYPES, meshNative } = require('../../shared/inputlane.js'
 const { KeyLayout } = require('../../shared/keylayout.js');
 const CL = require('../../shared/cursorlock.js');
 const store = require('./store');
+const GM = require('../gesture-mode.js');
 // Hold a key to cross (#230; in Multi-device, only this Mac's own mouse and trackpad at its edges)
 // and the emergency return (#178).
 const Crossing = require('../../shared/crossing.js');
@@ -50,6 +53,7 @@ class Kvm extends EventEmitter {
     });
     drop.dragIn.isDriven = () => this.mode === 'driven';
     this.mode = 'home';
+    this.silent = new Silence();
     this.route = 0;
     this.peerRoute = 0;
     this.selBack = null; // the device selected before a crossing selected the partner, until it accepts (#245)
@@ -86,12 +90,14 @@ class Kvm extends EventEmitter {
       send: (m) => this.mode === 'driven' && (this.helper.sendMove ? this.helper.sendMove(m.dx, m.dy) : this.helper.send('inject', { ev: { t: P.T.K_MOVE, dx: m.dx, dy: m.dy } })),
     });
     this.keys = new KeyLayout((cmd, args) => this.helper.request(cmd, args), (cmd, args) => this.helper.send(cmd, args)); // shortcuts and alphabets across layouts
+    this.presetInput = new (require('../../shared/preset-input.js').PresetInput)('mac', (ev) => this._injectEv(ev), () => this.keys.refresh()); // Keyboard › Key presets, for whichever computer drives this one
     this.local = null; // phone-bridge.js: drives a phone itself (its input goes through adb, not the link)
     this.locked = false; // cursor lock (shared/cursorlock.js): the pointer stays on the device it is on
     this.lockAt = 0;
     this.lockKey = new CL.LockKey(() => this.getSettings().keys.lockKeys);
     this.jumpKeys = new (require('../../shared/jumpkeys.js').JumpKeys)(() => this.cfg.jumps, (id) => this.jumpTo(id)); // jump shortcuts while driving
     this.drivenMouse = false; // driven with the mouse too (not keyboard only): the edges are watched
+    this.drivenModifierState = false; // partner sends live physical crossing modifier state (k.mod / crossingFlags)
     this.helperLocalPortals = false;
     this.helperPortalVersion = 0; // the helper's portalCapabilities (0: an older helper, no portals)
     this.portalIds = new Map(); // the helper's portal id -> { peer, rule }
@@ -100,13 +106,17 @@ class Kvm extends EventEmitter {
     this.pendingPortal = null;
 
     // Message types -> handler(m, fromId). The bus delivers them; onPartnerMessage() replays a phone bridge's.
-    const K = [P.T.K_MOVE, P.T.K_DOWN, P.T.K_UP, P.T.K_WHEEL, P.T.K_KEY_DOWN, P.T.K_KEY_UP];
+    const K = [P.T.K_MOVE, P.T.K_DOWN, P.T.K_UP, P.T.K_WHEEL, P.T.K_KEY_DOWN, P.T.K_KEY_UP, P.T.K_CROSSING_MODIFIERS];
     this.handlers = {
       [P.T.KVM_TAKE]: (m, from) => this._onTake(m, from),
       [P.T.KVM_LINK]: (m, from) => this._onLink(m, from), // the other side switched it: follow, no echo
       [P.T.KVM_LAYOUT]: (m, from) => this._onOldLayout(m, from), // a one-to-one app's edge: placed as it says
       [P.T.KVM_ACCEPT]: (m, from) => {
-        if (this.mode === 'driving' && from === this.partner && m.route === this.route) { clearTimeout(this.acceptTimer); this.selBack = null; }
+        if (this.mode === 'driving' && from === this.partner && m.route === this.route) {
+          clearTimeout(this.acceptTimer);
+          this.selBack = null;
+          if (m.portalMods === true) this.helper.send('crossingWatch', {});
+        }
       },
       [P.T.KVM_REFUSE]: (m, from) => {
         if (this.mode !== 'driving' || from !== this.partner || m.route !== this.route) return;
@@ -274,9 +284,22 @@ class Kvm extends EventEmitter {
     return (byPeer[id] !== undefined && Portals.normalize(byPeer[id], { local: id === Portals.LOCAL_PEER })) || [];
   }
 
+  // Saved rules with their displays found again by name, in case the ids changed (cursor-portals.js resolve).
+  resolvedFor(id) {
+    const mine = this._myDisplays(), theirs = id === Portals.LOCAL_PEER ? mine : this._theirDisplays(id);
+    let rules = this.rulesFor(id);
+    const named = Portals.withNames(mine, theirs, rules);
+    if (named) {
+      this.cfg.portalsByPeer = { ...(this.cfg.portalsByPeer || {}), [id]: named };
+      store.saveSettings(this.getSettings());
+      rules = named;
+    }
+    return Portals.resolve(mine, theirs, rules);
+  }
+
   _remotePortalSources() {
     return Object.keys(this.cfg.portalsByPeer || {}).filter((id) => id !== Portals.LOCAL_PEER)
-      .flatMap((id) => this.rulesFor(id).map((rule) => rule.source));
+      .flatMap((id) => this.resolvedFor(id).map((rule) => rule.source));
   }
 
   // What the helper watches: every usable rule towards a computer we may drive now, plus local rules
@@ -302,20 +325,20 @@ class Kvm extends EventEmitter {
     };
     for (const id of this._portalPeers()) {
       if (!this._canDriveTo(id)) continue;
-      add(id, false, this._theirDisplays(id), this.rulesFor(id));
+      add(id, false, this._theirDisplays(id), this.resolvedFor(id));
     }
     if (this.helperLocalPortals && this.linked && this.mode === 'home') {
-      add(Portals.LOCAL_PEER, true, mine, this.rulesFor(Portals.LOCAL_PEER));
+      add(Portals.LOCAL_PEER, true, mine, this.resolvedFor(Portals.LOCAL_PEER));
     }
     return out;
   }
 
   portalView() {
     const mine = this._myDisplays();
-    const localRules = this.rulesFor(Portals.LOCAL_PEER);
+    const localRules = this.resolvedFor(Portals.LOCAL_PEER);
     const peers = this._portalPeers().map((id) => {
       const sess = this._session(id);
-      return { id, name: (sess && sess.displayName && sess.displayName()) || id, os: this._peerOs(id), displays: this._theirDisplays(id), rules: this.rulesFor(id) };
+      return { id, name: (sess && sess.displayName && sess.displayName()) || id, os: this._peerOs(id), displays: this._theirDisplays(id), rules: this.resolvedFor(id) };
     });
     if (this.helperLocalPortals && (mine.length >= 2 || localRules.length > 0)) {
       peers.push({ id: Portals.LOCAL_PEER, name: 'This Mac', os: P.OS.MAC, local: true, displays: mine, rules: localRules, reservedSources: this._remotePortalSources() });
@@ -337,14 +360,14 @@ class Kvm extends EventEmitter {
     if (!rules || typeof id !== 'string' || (!local && !this._portalPeers().includes(id)) || this.mode !== 'home') return false;
     const mine = this._myDisplays(), theirs = local ? mine : this._theirDisplays(id);
     const previous = this.rulesFor(id);
-    const reserved = local ? this._remotePortalSources() : this.rulesFor(Portals.LOCAL_PEER).map((r) => r.source);
+    const reserved = local ? this._remotePortalSources() : this.resolvedFor(Portals.LOCAL_PEER).map((r) => r.source);
     for (const rule of rules) {
       // Previously saved rules with disconnected displays may still be kept or removed.
       if (previous.some((p) => JSON.stringify(p) === JSON.stringify(rule))) continue;
       if (!(local ? Portals.usableLocal(mine, rule) : Portals.usableSource(mine, rule) && Portals.usableTarget(theirs, rule.target))) return false;
       if (reserved.some((source) => Portals.overlaps(source, rule.source))) return false;
     }
-    this.cfg.portalsByPeer = { ...(this.cfg.portalsByPeer || {}), [id]: rules };
+    this.cfg.portalsByPeer = { ...(this.cfg.portalsByPeer || {}), [id]: Portals.named(mine, theirs, rules) };
     return true;
   }
 
@@ -364,7 +387,7 @@ class Kvm extends EventEmitter {
     const offset = Portals.mapOffset(r, ev.offset);
     // side + offset: where a computer without portals (or an older app) places the pointer instead
     const along = Portals.desktopOffset(theirs, r.target, offset);
-    this._take({ where: { portal: { target: r.target, offset, id: r.id, returns: this._portalExits(id) }, side: r.target.side, offset: along === null ? 0.5 : along } }, id, before);
+    this._take({ where: { portal: { target: r.target, offset, id: r.id, returns: this._portalExits(id) }, side: r.target.side, offset: along === null ? 0.5 : along }, crossingFlags: ev.crossingFlags }, id, before);
   }
 
   // Every portal to computer id is also a way back from it, each with the keys held to come back (kvm.portalKeys).
@@ -512,6 +535,18 @@ class Kvm extends EventEmitter {
     else if (this.mode === 'driven') this._sendHome(undefined, OFF_BLE);
   }
 
+  // Flick (shared/flick.js): the sides with a connected device that takes files but that the pointer doesn't go to
+  // now (an iPhone, or the mouse isn't shared with it): files thrown at the border there are sent (flickThrow, a switch of its own beside dragEdge).
+  _flickSides(cross) {
+    return !flickOff() && (this.getSettings().files || {}).flickThrow === true ? this.layoutSync.edgeConfig((id) => this._connectedTo(id)).sides.filter((s) => !cross.includes(s)) : [];
+  }
+
+  // …and who is at that place of one.
+  flickTo(side, at) {
+    const r = this.layoutSync.cross(side, at);
+    return r && !flickOff() && (this.getSettings().files || {}).flickThrow === true && this._connectedTo(r.to) ? { to: r.to, toSide: P.opposite(side), toAt: r.offset } : null;
+  }
+
   // Tell the helper where the crossing sides are and whether edge crossing is armed.
   // Call after settings.kvm or the link changed.
   config() {
@@ -519,6 +554,7 @@ class Kvm extends EventEmitter {
     const edge = this._edgeConfig();
     const sides = edge.sides;
     const portals = this._portalList();
+    this.helper.request('flickSides', { sides: this._flickSides(sides) }).catch(() => {});
     this.helper
       .request('kvmConfig', {
         side: sides[0] || null, sides, zones: edge.zones, resistancePx: k.resistancePx, keyboard: !!k.keyboard,
@@ -528,8 +564,11 @@ class Kvm extends EventEmitter {
         stayFullscreen: !!k.stayFullscreen, // #373
         portals,
         emergencyKeys: Crossing.emergency(this.getSettings().keys.emergencyKeys),
-        cooldownMs: P.KVM_CROSS_COOLDOWN_MS,
+        cooldownMs: k.crossCooldownMs,
+        arrivalGuardMs: k.arrivalGuardMs,
+        arrivalGuardPx: k.arrivalGuardPx,
         dwellMs: P.KVM_EDGE_DWELL_MS,
+        flash: k.crossAnim !== false, // Crossing animation (Flash.swift)
         gestures: k.gestures !== false, // Trackpad gestures go over as k.ge
         takeBack: !k.syncPads, // off with Sync touchpads: our own trackpad never takes the computer back (the 'local' watch)
         dragFiles: this.fileSend.dragOn && this.fileSend.anyPeerDrag, // drag.policy, both sides; each crossing checks its device (_take)
@@ -593,13 +632,13 @@ class Kvm extends EventEmitter {
     this.config();
   }
 
-  // A device came up. A device that dialled us gets our cursor state (and our side of it).
+  // A device came up. A device that dialled us gets our cursor state for it (and our side of it).
   _onPeerUp(id) {
     const s = this.hub.sessions.get(id);
     if (s && s.hostUp && !s.linkUp) {
       const side = this._sideOf(id);
       if (side) this._send(id, { t: P.T.KVM_LAYOUT, pcSide: side });
-      this._send(id, { t: P.T.KVM_LINK, on: this.linked });
+      this._send(id, { t: P.T.KVM_LINK, on: this._linkedFor(id) });
     }
     this.config();
   }
@@ -632,6 +671,7 @@ class Kvm extends EventEmitter {
     const prev = this.mode;
     if (prev !== mode) console.log(`[kvm] ${prev} -> ${mode}${message ? ` (${message})` : ''}`);
     this.mode = mode;
+    this.silent.start(); // the silence watch counts from here
     if (prev === 'driving' && mode !== 'driving') this.lanes.drive.idle(); // the helper's lane: no more moves from the tap
     this.lanes.active(mode !== 'home'); // the partner's lane pinged more often
     // The partner link is busy while input is shared; idle at home.
@@ -644,6 +684,7 @@ class Kvm extends EventEmitter {
     if (prev !== mode) this.lockKey.reset();
     if (prev !== mode) this.helper.send('emergencyActive', { on: mode !== 'home' }); // the emergency shortcut works while a session is on
     if (prev !== mode) { // crossing either way: what our keys type (the layout may have changed)
+      this.presetInput.reset(mode === 'driven');
       this.keys.reset();
       if (mode !== 'home') this.keys.refresh();
     }
@@ -661,7 +702,7 @@ class Kvm extends EventEmitter {
     if (this.mode === 'home') return;
     if (this.mode === 'driving') this.helper.send('keepalive');
     const s = this.partner ? this.hub.sessions.get(this.partner) : null;
-    if (!s || !s.connected || Date.now() - s.lastRx > (s.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
+    if (!s || !s.connected || this.silent.ms(s.lastRx) > (s.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
       const text = this._them('{them} stopped answering');
       if (this.mode === 'driving') this.goHome(text);
       else {
@@ -713,6 +754,10 @@ class Kvm extends EventEmitter {
     const take = { t: P.T.KVM_TAKE, route: this.route, mouse: !!k.mouse && !this.keyboardOnly, keyboard: !!k.keyboard, ...fields.where, ...(via ? { via } : {}) };
     // Come over any other way: the portals there still lead back here (a take through one carries them in portal)
     if (!take.portal && target) take.portalReturns = this._portalExits(target);
+    if (take.portal || (take.portalReturns && take.portalReturns.length)) {
+      take.portalMods = true;
+      take.crossingFlags = Crossing.bits(fields.crossingFlags);
+    }
     // Only to a device that takes drags (its drag.policy; the helper picks one up if any device does).
     const takes = this.fileSend.peerDragOf(this.partner);
     const plan = fields.paths && fields.paths.length && takes ? this.fileSend.planDrag(fields.paths) : null;
@@ -723,6 +768,7 @@ class Kvm extends EventEmitter {
     if (to && !(this.local && this.local.drives(to))) this.caps.handOver((m) => this._send(to, m)); // our Caps Lock, there
     if (plan) {
       this.dragOut = this.fileSend.startDrag(plan); // drag.start right after kvm.take
+      if (this.onFlick && fields.where.side) this.onFlick({ side: P.opposite(fields.where.side), at: fields.at === undefined ? fields.where.offset : fields.at, to: via || target, toAt: fields.where.offset, paths: fields.paths }); // shared/flick.js
       console.log(`[drag] out ${this.dragOut}: ${plan.items.length} item(s), ${plan.files} file(s), ${plan.bytes} bytes`);
     } else if (fields.paths && fields.paths.length && takes) console.log('[drag] out: nothing sendable in', fields.paths);
     this.clipboard.sendIfChanged('switch');
@@ -831,6 +877,9 @@ class Kvm extends EventEmitter {
   _onHelper(name, ev) {
     const k = this.cfg;
     switch (name) {
+      case 'flick': // files held over an edge whose device the mouse isn't shared with (shared/flick.js)
+        if (this.onStrip) this.onStrip(ev);
+        break;
       case 'edge':
         this._onEdge(ev);
         break;
@@ -922,7 +971,7 @@ class Kvm extends EventEmitter {
       this.helper.send('capture', { on: false });
       return;
     }
-    this._take({ where: { side: P.opposite(side), offset: r.offset }, paths: ev.drag && ev.drag.paths }, id, before);
+    this._take({ where: { side: P.opposite(side), offset: r.offset }, at: ev.offset, paths: ev.drag && ev.drag.paths, crossingFlags: ev.crossingFlags }, id, before);
     if (ev.moving && this.onMoveWindow) this.onMoveWindow(ev, id); // a window grabbed with the move key (main.js)
   }
 
@@ -946,15 +995,24 @@ class Kvm extends EventEmitter {
       ? { target: m._portal, id: typeof m.portal.id === 'string' ? m.portal.id : '', returns: this._portalReturns(m.portal.returns, m._portal) } : null;
     // Come over an ordinary edge (or a shortcut): the driver's portals here are ways back too, beside the edges
     this.portalExits = this.portalReturn ? [] : this._portalReturns(m.portalReturns, null);
+    if (!first) { // a new crossing: nothing held or mapped from the last one
+      this.helper.send('releaseAll');
+      this.presetInput.reset();
+      this.lockKey.reset();
+      this.keys.reset();
+    }
     this.partner = from;
     this.peerRoute = m.route;
+    this.wheel = null; // no partial lines or pixels from the previous crossing
     if (m.drag) console.log(`[drag] in: the PC crossed with a drag of ${m.drag.count} item(s)`);
     if (m.drag) this.drop.armDrag();
     this._setMode('driven', '');
-    this._send(from, { t: P.T.KVM_ACCEPT, route: m.route });
+    this._send(from, { t: P.T.KVM_ACCEPT, route: m.route, ...(m.portalMods === true ? { portalMods: true } : {}) });
     this.lanes.take(from, m.route); // the lane's totals start again (a move that came ahead goes now)
     if (first) this.input.releaseAll();
     this.drivenMouse = m.mouse !== false;
+    this.drivenModifierState = m.portalMods === true;
+    this.helper.send('crossingFlags', { flags: this.drivenModifierState ? Crossing.bits(m.crossingFlags) : 0 });
     if (m.mouse !== false) {
       if (this.portalReturn) { /* placed by placePortal */ }
       else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: Number(m.offset) || 0.5 });
@@ -1063,11 +1121,18 @@ class Kvm extends EventEmitter {
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
     let ev;
     switch (m.t) {
+      case P.T.K_CROSSING_MODIFIERS:
+        if (this.drivenModifierState && Crossing.validBits(m.flags)) {
+          this.injectMoves.flush();
+          this.helper.send('crossingFlags', { flags: m.flags });
+        }
+        return;
       case P.T.K_MOVE:
         ev = { t: m.t, dx: num(m.dx) * k.speed, dy: num(m.dy) * k.speed };
         break;
       case P.T.K_DOWN:
       case P.T.K_UP:
+        if (m.t === P.T.K_DOWN) this.presetInput.interrupt(); // a click with a modifier held: not a tap of it
         ev = { t: m.t, b: Math.max(0, Math.min(4, num(m.b) | 0)) };
         if (m.t === P.T.K_UP && ev.b === 0) this.drop.release(); // a drag from the PC ends here
         break;
@@ -1087,9 +1152,15 @@ class Kvm extends EventEmitter {
           if (m.t === P.T.K_KEY_DOWN) this.drop.dragIn.cancel();
           return;
         }
-        ev = { t: m.t, code: this._swapKeys(from) ? P.mapKeyFromOtherPlatform(m.code) : m.code };
-        if (this._lockKeyHere(ev)) return;
-        ev.code = this.keys.code(m.t === P.T.K_KEY_DOWN, ev.code, m.ch, m.tx, m.im); // a shortcut's letter: our key for it
+        {
+          const down = m.t === P.T.K_KEY_DOWN;
+          const key = this.presetInput.key(down, m.code, this.getSettings().keys, this._swapKeys(from), P.isPhoneOs(this._peerOs(from)));
+          if (!key) return; // a preset's shortcut or action took it
+          ev = { t: m.t, code: key.output };
+          if (key.managed) ev.preset = true;
+          if (this._lockKeyHere(ev)) return;
+          ev.code = key.mapped ? this.keys.code(down, ev.code) : this.keys.code(down, ev.code, m.ch, m.tx, m.im); // a shortcut's letter: our key for it
+        }
         if (!ev.code) return; // another alphabet's letter: typed as it is
     }
     this._injectEv(ev);
@@ -1104,12 +1175,13 @@ class Kvm extends EventEmitter {
   // system swipes become real macOS gesture events (Gesture.swift), so macOS itself zooms and
   // moves Spaces / Mission Control with the fingers. One-off gestures (from a PC), and everything
   // when MACSHARE_GESTURE_KEYS=1, use Mac keys (no Ctrl/Cmd swap) and Mission Control's own app.
+  // macOS 27 ignores the synthetic system swipes, so there they go the keys way too (#529).
   _onGesture(m, from) {
     if (this.mode !== 'driven' || from !== this.partner || this.cfg.gestures === false || !m || typeof m.g !== 'string') return;
     const native = !process.env.MACSHARE_GESTURE_KEYS;
     const num = (v) => (Number.isFinite(v) ? v : 0);
     const PH = ['begin', 'change', 'end', 'cancel'];
-    if (native && m.g === 'dock') {
+    if (native && m.g === 'dock' && GM.nativeDockSwipes()) {
       const motion = [1, 2, 3, 4].includes(m.motion) ? (m.motion === 4 ? 3 : m.motion) : 0;
       if (!motion) return;
       this.helper.send('gesture', { kind: 'dock', motion, v: num(m.v), exit: num(m.exit), phase: PH.includes(m.phase) ? m.phase : 'change' });
@@ -1139,7 +1211,7 @@ class Kvm extends EventEmitter {
       for (const code of codes) this.helper.send('inject', { ev: { t: P.T.K_KEY_DOWN, code } });
       for (const code of codes.slice().reverse()) this.helper.send('inject', { ev: { t: P.T.K_KEY_UP, code } });
     };
-    const mc = (arg) => require('child_process').execFile('/System/Applications/Mission Control.app/Contents/MacOS/Mission Control', arg ? [arg] : [], () => {});
+    const mc = (arg) => GM.missionControl(arg);
     switch (m.g) {
       case 'zoom': { // pinch: ⌘+ / ⌘− for every 0.15 of magnification
         if (m.phase === 'begin') this.zoomAcc = 0;
@@ -1176,17 +1248,20 @@ class Kvm extends EventEmitter {
     if (side && typeof offset === 'number') msg.side = side;
     const to = this.partner;
     this._send(to, msg);
-    this.caps.handOver((c) => this._send(to, c)); // our Caps Lock, home
+    this.caps.handOver((c) => this._send(to, c), true); // our Caps Lock, home
     this._drivenHome(message);
   }
 
   // Rows 8b / 9b: stop being driven.
   _drivenHome(message) {
     if (this.mode !== 'driven') return;
+    this.wheel = null;
     this.drop.cancelDrag();
     this.drop.dragIn.cancel(); // before releaseAll: the held button must not drop the files
     this.helper.send('releaseAll');
     this.helper.send('armReturn', { on: false });
+    this.drivenModifierState = false;
+    this.helper.send('crossingFlags', { flags: 0 });
     this.portalReturn = null;
     this.portalExits = [];
     this._setMode('home', message);
@@ -1204,18 +1279,21 @@ class Kvm extends EventEmitter {
   // Menu bar "Bring Mouse and Keyboard Back".
   // Jump shortcuts (kvm.jumps; Mouse › Screen and Keyboard): the pointer straight to device `id`, coming in by
   // its edge that faces this computer (its middle), as if it had crossed; 'self' brings everything home.
-  jumpTo(id) {
+  // to: {display, side, offset}, where the pointer comes out there (a plugin's portal); else as over the edge.
+  jumpTo(id, to) {
     if (id === 'self') { this.home(); return true; }
     if (!id || this.mode === 'driven' || this.locked || !this.cfg.mouse || !this._canDriveTo(id)) return false;
     if (this.mode === 'driving') {
       if (this.partner === id) return true;
       this.goHome('');
     }
+    const at = to ? Portals.landing(this._theirDisplays(id), to) : null;
+    if (to && !at) return false;
     const before = this.hub.selectedId;
     if (!this.hub.select(id)) return false;
     const side = this._sideOf(id);
     this.helper.send('capture', { on: true, mouse: true, keyboard: !!this.cfg.keyboard });
-    this._take({ where: { side: side ? P.opposite(side) : 'left', offset: 0.5 } }, id, before);
+    this._take({ where: at || { side: side ? P.opposite(side) : 'left', offset: 0.5 } }, id, before);
     return true;
   }
 

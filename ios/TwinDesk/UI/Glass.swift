@@ -143,27 +143,20 @@ enum Appearance: String, CaseIterable, Identifiable {
     var scheme: ColorScheme? { switch self { case .system: return nil; case .light: return .light; case .dark: return .dark } }
 }
 
-// The background every page sits on: not flat black but a deep night with soft glows under the
-// glass (violet from the top left, teal from the right, a warm ember low on the right), as the
-// computers' windows have; in light, the same glows as pale washes. Still, so it costs nothing.
+// The background every page sits on, as the computers' Aether: near black (the system's grouped grey in light) with
+// two faint glows of the accent, from the top left and the bottom right. Still, so it costs nothing.
 struct Backdrop: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage(Accent.key) private var accent = "" // redraws when it changes
     var body: some View {
         let dark = scheme == .dark
-        ZStack {
-            (dark ? Color(red: 0.035, green: 0.035, blue: 0.055) : TDColor.content)
-            // The accent's glow from the top left; the colours beside it on the wheel to the right
-            // and low down (a blue accent: violet, teal and ember, as the computers have it).
-            RadialGradient(colors: [Accent.shifted(0.15, brightness: 0.85).opacity(dark ? 0.30 : 0.16), .clear],
-                           center: UnitPoint(x: 0.2, y: -0.05), startRadius: 0, endRadius: 620)
-            RadialGradient(colors: [Accent.shifted(-0.12, brightness: 0.7).opacity(dark ? 0.20 : 0.12), .clear],
-                           center: UnitPoint(x: 1.05, y: 0.35), startRadius: 0, endRadius: 560)
-            RadialGradient(colors: [Accent.shifted(0.45, brightness: 0.75).opacity(dark ? 0.16 : 0.08), .clear],
-                           center: UnitPoint(x: 0.85, y: 1.05), startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Accent.shifted(0.25, brightness: 0.65).opacity(dark ? 0.12 : 0.06), .clear],
-                           center: UnitPoint(x: -0.1, y: 0.9), startRadius: 0, endRadius: 460)
-            LinearGradient(colors: [TDColor.sheen, .clear], startPoint: .top, endPoint: .center)
+        GeometryReader { g in
+            let r = max(g.size.width, g.size.height) * 0.85
+            ZStack {
+                (dark ? Color(red: 0.062, green: 0.062, blue: 0.07) : TDColor.content)
+                RadialGradient(colors: [Accent.shifted(0.09).opacity(dark ? 0.13 : 0.08), .clear], center: .topLeading, startRadius: 0, endRadius: r)
+                RadialGradient(colors: [TDColor.accent.opacity(dark ? 0.12 : 0.09), .clear], center: .bottomTrailing, startRadius: 0, endRadius: r)
+            }
         }
         .ignoresSafeArea()
     }
@@ -184,24 +177,21 @@ struct AppMark: View {
 // The top of the sidebar, as the computers' is: the mark, TwinDesk, and how it's connected.
 struct BrandHeader: View {
     @EnvironmentObject var core: Core
-    var compact = false // in a bar (iPad's sidebar): smaller, the bar's height
+    var compact = false // iPad's sidebar: a little smaller
     var body: some View {
         HStack(spacing: compact ? 10 : 14) {
-            AppMark(size: compact ? 34 : 58)
+            AppMark(size: compact ? 50 : 58)
             VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                Text("TwinDesk").font(compact ? .headline : .title2.weight(.bold)).foregroundStyle(TDColor.text)
+                Text("TwinDesk").font(compact ? .title3.weight(.bold) : .title2.weight(.bold)).foregroundStyle(TDColor.text)
                 HStack(spacing: 6) {
                     if core.connected { LiveDot(size: compact ? 7 : 8) }
                     else { Circle().fill(core.state == "connecting" ? TDColor.warn : TDColor.muted.opacity(0.6)).frame(width: compact ? 7 : 8, height: compact ? 7 : 8) }
-                    Text(line).font(compact ? .caption : .subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(line).font(compact ? .footnote : .subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if !compact { Spacer(minLength: 0) }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, compact ? 0 : 6)
-        // In the bar its full width: a toolbar item is offered less than it needs, and the name and
-        // state were cut to a faded "T" (iPad's sidebar).
-        .fixedSize(horizontal: compact, vertical: false)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
     private var line: String {
@@ -226,7 +216,26 @@ private struct Rise: ViewModifier {
     }
 }
 
+// Without an animation, whatever is under way: a first measure or what was saved, taken as the page appears.
+func atOnce(_ f: () -> Void) {
+    var t = Transaction()
+    t.disablesAnimations = true
+    withTransaction(t, f)
+}
+
+// One of Home's decks giving way to another: the old one is gone before the new one is half there. Both half seen, two sets of
+// cards lay over each other, the old ones emptying as their device went.
+extension AnyTransition {
+    static var deck: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.26).delay(0.06)), removal: .opacity.animation(.easeOut(duration: 0.12))) }
+}
+
 extension View {
+    // iOS 26 melts glass that comes into glass that goes near it: not cards.
+    @ViewBuilder
+    func stillGlass() -> some View {
+        if #available(iOS 26.0, *) { glassEffectTransition(.identity) } else { self }
+    }
+
     func rise(_ delay: Double = 0) -> some View { modifier(Rise(delay: delay)) }
 }
 
@@ -243,33 +252,15 @@ struct LiveDot: View {
     }
 }
 
-// The line between the two devices (mac/control-pages.css `.hero-link`): dashes marching while
-// not connected; green to blue with a light travelling along it when connected.
-struct LinkLine: View {
-    let up: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
-    var body: some View {
-        GeometryReader { g in
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { t in
-                let now = t.date.timeIntervalSinceReferenceDate
-                ZStack(alignment: .leading) {
-                    if up {
-                        Capsule().fill(LinearGradient(colors: [TDColor.accent.opacity(0.55), TDColor.accent], startPoint: .leading, endPoint: .trailing))
-                        let p = CGFloat(now.truncatingRemainder(dividingBy: 2.2) / 2.2)
-                        LinearGradient(colors: [.clear, .white.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: 40).offset(x: -40 + p * (g.size.width + 40))
-                    } else {
-                        let p = CGFloat(now.truncatingRemainder(dividingBy: 1.6) / 1.6)
-                        Path { path in path.move(to: CGPoint(x: 0, y: 1.5)); path.addLine(to: CGPoint(x: g.size.width, y: 1.5)) }
-                            .stroke(TDColor.muted.opacity(0.55), style: StrokeStyle(lineWidth: 3, dash: [6, 6], dashPhase: -p * 24))
-                    }
-                }
-                .clipShape(Capsule())
-            }
-        }
-        .frame(height: 3)
-        .shadow(color: up ? TDColor.accent.opacity(0.4) : .clear, radius: 4)
-    }
+private struct InRowKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var inRow: Bool { get { self[InRowKey.self] } set { self[InRowKey.self] = newValue } } }
+private struct FillsRow: ViewModifier {
+    @Environment(\.inRow) private var inRow
+    func body(content: Content) -> some View { content.frame(maxWidth: .infinity, maxHeight: inRow ? .infinity : nil, alignment: .topLeading) }
+}
+extension View {
+    // A card's inside: as wide as its place, and among Home's cards as tall as the one beside it.
+    func fillsRow() -> some View { modifier(FillsRow()) }
 }
 
 // A small label in a capsule (Connected, Paired, Online).
@@ -294,14 +285,14 @@ struct DenseCard<Content: View, Actions: View>: View {
                 HStack {
                     Text(title).font(.headline)
                     Spacer()
-                    actions()
+                    actions().lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
                 }
                 .padding(.bottom, 6)
             }
             content()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(22)
+        .fillsRow()
+        .glassCard(26)
     }
 }
 
@@ -316,16 +307,19 @@ extension DenseCard where Actions == EmptyView {
 // One row of a dense card: an icon, a name, a line under it, what's on the right.
 struct DenseRow<Trailing: View>: View {
     var symbol: String? = nil
+    var color: Color? = nil // the symbol as a feature's icon, in colour
     let title: String
     var hint: String = ""
     var hintColor: Color = .secondary
     var divider = true
+    var stacked = false // a narrow card: what's on the right (a button) under the words
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         VStack(spacing: 0) {
             if divider { Divider().overlay(TDColor.line) }
             HStack(spacing: 12) {
-                if let s = symbol {
+                if let s = symbol, let c = color { FeatureIcon(symbol: s, color: c, size: 32) }
+                else if let s = symbol {
                     Image(systemName: s).font(.system(size: 17, weight: .medium)).foregroundStyle(TDColor.text.opacity(0.85))
                         .frame(width: 30)
                 }
@@ -333,12 +327,62 @@ struct DenseRow<Trailing: View>: View {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if !hint.isEmpty { Text(hint).font(.caption).foregroundStyle(hintColor).lineLimit(2) }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: stacked ? 0 : 8)
                 // Buttons keep their size (two capsules beside a long hint were squeezed into circles);
                 // the title and hint give way instead.
-                HStack(spacing: 8) { trailing() }.controlSize(.small).lineLimit(1).fixedSize().layoutPriority(1)
+                if !stacked { HStack(spacing: 8) { trailing() }.controlSize(.small).lineLimit(1).fixedSize().layoutPriority(1) }
             }
-            .padding(.vertical, 9)
+            .padding(.top, 9).padding(.bottom, stacked ? 6 : 9)
+            if stacked {
+                ButtonRow(spacing: 8) { trailing() }.controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 9)
+            }
+        }
+    }
+}
+
+// Buttons side by side while they fit, on further lines when they don't; one wider than the whole
+// place gets its width, its label smaller. So a row of buttons never leaves its card or breaks a word.
+struct ButtonRow<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        WrapLayout(gap: spacing) { content() }.lineLimit(1).minimumScaleFactor(0.6)
+    }
+}
+
+private struct WrapLayout: Layout {
+    var gap: CGFloat = 10
+    private struct Line { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func lines(_ room: CGFloat, _ subviews: Subviews) -> [Line] {
+        var out: [Line] = []
+        for (i, v) in subviews.enumerated() {
+            var size = v.sizeThatFits(.unspecified)
+            if size.width > room { size = CGSize(width: room, height: v.sizeThatFits(ProposedViewSize(width: room, height: nil)).height) }
+            if let last = out.last, last.width + gap + size.width <= room {
+                out[out.count - 1].items.append((i, size))
+                out[out.count - 1].width += gap + size.width
+                out[out.count - 1].height = max(last.height, size.height)
+            } else {
+                out.append(Line(items: [(i, size)], width: size.width, height: size.height))
+            }
+        }
+        return out
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let l = lines(max(0, proposal.width ?? .infinity), subviews)
+        return CGSize(width: l.map(\.width).max() ?? 0, height: l.map(\.height).reduce(0, +) + gap * CGFloat(max(0, l.count - 1)))
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = b.minY
+        for line in lines(b.width + 0.5, subviews) { // half a point: rounding must not wrap what was measured to fit
+            var x = b.minX
+            for (i, size) in line.items {
+                subviews[i].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + gap
+            }
+            y += line.height + gap
         }
     }
 }
@@ -352,6 +396,70 @@ struct PressScale: ButtonStyle {
     }
 }
 
+// A level as one thick bar with its icon in it (the computer's volume), as Control Center's. VoiceOver changes it as a slider.
+struct LevelBar: View {
+    let symbol: String
+    let label: String
+    let value: Double
+    let set: (Double) -> Void
+    @State private var drag: Double?
+    var body: some View {
+        let v = min(1, max(0, drag ?? value))
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(TDColor.card)
+                Rectangle().fill(TDColor.text.opacity(0.92)).frame(width: g.size.width * v)
+                HStack {
+                    Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(v > 0.13 ? TDColor.bg : TDColor.text)
+                    Spacer()
+                    Text("\(Int((v * 100).rounded()))%").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(v > 0.9 ? TDColor.bg : TDColor.text)
+                }
+                .padding(.horizontal, 20)
+            }
+            .contentShape(Rectangle())
+            // Sideways only, so the page still scrolls from here.
+            .gesture(DragGesture(minimumDistance: 8).onChanged { d in
+                guard drag != nil || abs(d.translation.width) > abs(d.translation.height) else { return }
+                let x = min(1, max(0, d.location.x / max(1, g.size.width))); drag = x; set(x)
+            }.onEnded { _ in drag = nil })
+        }
+        .frame(height: 56)
+        .clipShape(Capsule())
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int((v * 100).rounded()))%")
+        .accessibilityAdjustableAction { way in set(min(1, max(0, v + (way == .increment ? 0.05 : -0.05)))) }
+    }
+}
+
+// A round button in a capsule with its name and how it is now, as Control Center's: filled with the accent while on.
+struct RoundControl: View {
+    let symbol: String
+    let title: String
+    let state: String
+    var on = false
+    let go: () -> Void
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(on ? Color.white : TDColor.text)
+                    .frame(width: 46, height: 46).background(on ? TDColor.accent : Color(uiColor: .tertiarySystemFill), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(TDColor.text).lineLimit(2).minimumScaleFactor(0.85)
+                    Text(state).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(13).frame(maxWidth: .infinity, minHeight: 72)
+            .background(TDColor.card, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressScale())
+        .hoverLift()
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 struct SectionTitle: View {
     let text: String
     var body: some View {
@@ -360,20 +468,37 @@ struct SectionTitle: View {
     }
 }
 
-// A feature's icon as the computers' sidebar draws it: a white glyph on a rounded square of its colour.
+// A feature's icon as the computers draw it: a shape in its colours behind a pane of glass (Assets, Glass; drawn from
+// shared/ui-icons.js), a still picture. A symbol without one: white on a rounded square of its colour.
 struct FeatureIcon: View {
     let symbol: String
     let color: Color
     var size: CGFloat = 30
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.75)], startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        if let name = Self.glass[symbol] {
+            Image("glass-" + name).resizable().interpolation(.medium).frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.48, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.75)], startPoint: .top, endPoint: .bottom),
+                            in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+        }
     }
+
+    private static let glass: [String: String] = [
+        "house.fill": "overview", "link": "link", "display": "display", "rectangle.on.rectangle": "phone", "gamecontroller.fill": "gamepad",
+        "macwindow.on.rectangle": "apps", "square.grid.3x3.fill": "deck", "square.grid.2x2.fill": "deck", "doc.on.clipboard.fill": "clipboard",
+        "bell.fill": "bell", "bell.badge.fill": "bell", "bell.and.waves.left.and.right.fill": "bell", "folder.fill": "folder",
+        "folder.fill.badge.plus": "files", "bubble.left.and.bubble.right.fill": "message", "message.fill": "message", "list.bullet": "activity",
+        "photo.fill.on.rectangle.fill": "photo", "photo.on.rectangle": "photo", "speaker.wave.2.fill": "audio", "video.fill": "camera",
+        "play.fill": "play", "pause.fill": "pause", "forward.fill": "next", "music.note": "media", "gearshape.fill": "general", "info": "about",
+        "mic.fill": "mic", "hand.point.up.left.fill": "cursor", "dot.radiowaves.forward": "air", "play.rectangle.on.rectangle.fill": "present",
+        "lock.fill": "lock", "lock.open.fill": "lock", "moon.zzz.fill": "sleep", "moon.fill": "dnd", "clock.arrow.circlepath": "history",
+        "hand.draw.fill": "flick", "puzzlepiece.extension.fill": "plugins", "airplayvideo": "airplay", "signature": "refresh", "square.stack.3d.up.fill": "shortcuts", "phone.fill": "call", "iphone": "phone", "iphone.gen2": "phone", "ipad": "phone", "desktopcomputer": "display", "laptopcomputer": "display",
+        "server.rack": "display", "appletv": "remote", "checkmark.shield": "shield", "info.circle": "about", "dot.radiowaves.left.and.right": "bluetooth", "wifi": "link", "qrcode.viewfinder": "qr",
+    ]
 }
 
 // A card's title row: the feature's icon, a title and an optional line under it.
@@ -394,27 +519,25 @@ struct CardHeader: View {
     }
 }
 
-// A page: its cards on the dark background, a large title, one or two columns.
+// A page: its cards on the dark background, a large title, one column (Home: `wide`, its cards side by side).
 struct PageScroll<Content: View>: View {
     let title: String
+    var wide = false
     @ViewBuilder var content: () -> Content
-    @Environment(\.branded) private var branded
     var body: some View {
         GeometryReader { g in
             ScrollView {
                 GlassGroup {
                     VStack(spacing: 16) {
-                        // iPhone's Overview tab: TwinDesk's mark, name and state at the top (as Android's), no bar title.
-                        if branded { BrandHeader().padding(.horizontal, 4).padding(.top, 4) }
                         content()
-                    }.pageWidth().rise()
+                    }.pageWidth(wide ? 1100 : 820).rise()
                 }
             }
-            .environment(\.pageWide, g.size.width >= twoColumnsAt)
+            .environment(\.pageWide, wide && g.size.width >= twoColumnsAt && !Orientation.upright)
+            .environment(\.pageSingle, g.size.width < oneColumnBelow || Orientation.upright)
         }
         .background(Backdrop())
-        .navigationTitle(branded ? "" : title)
-        .toolbar(branded ? .hidden : .automatic, for: .navigationBar)
+        .navigationTitle(title)
     }
 }
 
@@ -444,25 +567,104 @@ func osSymbol(_ os: String) -> String {
 }
 
 struct ToggleRow: View {
+    var symbol: String? = nil // its icon, in `color`
+    var color: Color = TDColor.accent
     let title: String
     var detail: String? = nil
     @Binding var on: Bool
     var body: some View {
         Toggle(isOn: $on) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+            HStack(spacing: 14) {
+                if let s = symbol { FeatureIcon(symbol: s, color: color, size: 34) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary) }
+                }
             }
         }
     }
 }
 
-// The page opens iPhone's Overview tab: TwinDesk's header on it in place of a bar.
-private struct BrandedKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    var branded: Bool {
-        get { self[BrandedKey.self] }
-        set { self[BrandedKey.self] = newValue }
+// A feature's picture, the computers' own (shared/feature-art.js): one still of it, for a dark and a light page (Assets, Art).
+struct ArtPicture: View {
+    let scene: String
+    var height: CGFloat = 170
+    var body: some View {
+        Image("art-" + scene).resizable().scaledToFit().frame(height: height).frame(maxWidth: .infinity).accessibilityHidden(true)
+    }
+}
+
+// How something works, a numbered line each.
+struct StepRow: View {
+    let n: Int
+    let text: String
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("\(n)").font(.footnote.weight(.bold)).foregroundStyle(TDColor.accent)
+                .frame(width: 30, height: 30).background(TDColor.accent.opacity(0.16), in: Circle())
+            Text(text).font(.subheadline)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// Something to do, as a card of its own: its icon, what it is, a line about it, and a sign at the end.
+struct ActionCard: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    var detail: String = ""
+    var sign = "chevron.right"
+    var tall = false // two side by side: the name under the icon, where it has the card's whole width
+    var body: some View {
+        Group {
+            if tall {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        FeatureIcon(symbol: symbol, color: color, size: 44)
+                        Spacer(minLength: 8)
+                        mark
+                    }
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(TDColor.text)
+                }
+            } else { row }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
+        .contentShape(Rectangle())
+    }
+
+    private var mark: some View {
+        Image(systemName: sign).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+    }
+
+    private var row: some View {
+        HStack(spacing: 14) {
+            FeatureIcon(symbol: symbol, color: color, size: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).lineLimit(title.contains(" ") ? nil : 1).minimumScaleFactor(0.75).foregroundStyle(TDColor.text).multilineTextAlignment(.leading)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+            }
+            Spacer(minLength: 8)
+            mark
+        }
+    }
+}
+
+// The connected computer or phone, drawn, with something on its screen while it's connected.
+struct DevicePicture: View {
+    let phone: Bool
+    let up: Bool
+    let width: CGFloat
+    var body: some View {
+        let h = phone ? width * 1.72 : width * 0.65
+        let r = min(width, h) * 0.18
+        RoundedRectangle(cornerRadius: r, style: .continuous)
+            .fill(up ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.23, green: 0.31, blue: 0.56), Color(red: 0.56, green: 0.37, blue: 0.69), Color(red: 0.85, green: 0.54, blue: 0.53)],
+                                                    startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Color(uiColor: .tertiarySystemFill)))
+            .frame(width: width, height: h)
+            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(.black.opacity(0.8), lineWidth: max(2, min(width, h) * 0.05)))
+            .accessibilityHidden(true)
     }
 }
 
@@ -475,42 +677,42 @@ extension EnvironmentValues {
     }
 }
 
-// Two columns side by side when the page is wide (an iPad sideways, or upright without the
-// sidebar on a big one), one under the other otherwise: an upright iPad beside its sidebar gets
-// one column, its cards at full width, as the computers' narrow windows do.
-let twoColumnsAt: CGFloat = 900
-
-struct Columns<Left: View, Right: View>: View {
-    @Environment(\.pageWide) private var wide
-    @ViewBuilder var left: () -> Left
-    @ViewBuilder var right: () -> Right
-
-    var body: some View {
-        if wide {
-            HStack(alignment: .top, spacing: 20) {
-                VStack(spacing: 16) { left() }.frame(maxWidth: .infinity)
-                VStack(spacing: 16) { right() }.frame(maxWidth: .infinity)
-            }
-        } else {
-            VStack(spacing: 16) { left(); right() }
-        }
+// The window upright, or a narrow page: Home's cards are whole unless made half there.
+private struct PageSingleKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var pageSingle: Bool {
+        get { self[PageSingleKey.self] }
+        set { self[PageSingleKey.self] = newValue }
     }
 }
 
+// Home's cards stand side by side when the page is this wide and the window sideways. Every other page is one column.
+let twoColumnsAt: CGFloat = 900
+let oneColumnBelow: CGFloat = 560
+
+// A page's two groups of cards, one under the other.
+struct Columns<Left: View, Right: View>: View {
+    @ViewBuilder var left: () -> Left
+    @ViewBuilder var right: () -> Right
+
+    var body: some View { VStack(spacing: 16) { left(); right() } }
+}
+
 extension View {
-    // A page's content: centred, at most 1100 pt wide (a 13-inch iPad in landscape), with the
-    // gutters a wide screen wants.
-    func pageWidth() -> some View { modifier(PageWidth()) }
+    // A page's content: centred, one column no wider than reads well (Home: 1100 pt, a 13-inch iPad
+    // in landscape), with the gutters a wide screen wants.
+    func pageWidth(_ most: CGFloat = 820) -> some View { modifier(PageWidth(most: most)) }
 
     // The pointer's lift on iPad (a trackpad or mouse); nothing elsewhere.
     func hoverLift() -> some View { self.hoverEffect(.lift) }
 }
 
 private struct PageWidth: ViewModifier {
+    let most: CGFloat
     @Environment(\.horizontalSizeClass) private var width
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: 1100)
+            .frame(maxWidth: most)
             .padding(.horizontal, width == .regular ? 28 : 16)
             .padding(.top, width == .regular ? 8 : 0)
             .padding(.bottom, 30)

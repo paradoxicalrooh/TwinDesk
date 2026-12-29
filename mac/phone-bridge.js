@@ -28,6 +28,7 @@ const chat = require('../shared/phonechat.js');
 const { uhidKey } = require('../shared/uhidkbd.js');
 const { PhoneInput } = require('../shared/phoneinput.js');
 const Modes = require('../shared/phonemodes.js');
+const { AdbRest } = require('../shared/adbrest.js');
 const { NativeScreen } = require('../shared/nativescreen.js');
 
 const T = P.T;
@@ -97,6 +98,7 @@ class PhoneBridge extends EventEmitter {
     server.on(`t:${T.PHONE_INPUT}`, (m, ctx) => {
       if (!this._currentPhone(ctx)) return;
       this.phoneInput = m.on === true;
+      this.kbViaPhone = m.on === true && m.kbHide === true; // Hide the on-screen keyboard: typing goes through Accessibility, not a hardware keyboard
       // The phone's choice of input (changed there, or on connecting): the same setting here.
       const ph = this.getSettings().phone;
       if ((m.via === 'adb' || m.via === 'phone') && ph && (ph.input !== m.via || !ph.inputPicked)) { // 'auto' there: as it is here
@@ -132,6 +134,7 @@ class PhoneBridge extends EventEmitter {
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');
     });
     phone.on('info', () => this._kick());
+    require('../shared/listenerfix.js').watch(this, phone, `${APP_ID}/${APP_ID}.NotifListener`); // allowed on the phone but not listening since its restart (#759)
     this.setup = false; // set up on purpose this session (Connection's Set Up, a pairing code)
     server.on('client', (ctx) => {
       if (isPhone(ctx)) {
@@ -182,6 +185,7 @@ class PhoneBridge extends EventEmitter {
     server.on('client', () => { soundReset(); this._sound(); });
     server.on('closed', () => { if (!isPhone(server.current)) soundReset(); this._sound(); });
     server.on('transport', () => this._sound());
+    this.rest = new AdbRest(this); // ADB only while something uses it, unless it's kept (shared/adbrest.js)
     this.pollTimer = setInterval(() => this._poll(), POLL_MS);
   }
 
@@ -251,6 +255,7 @@ class PhoneBridge extends EventEmitter {
       // nativeMirror: the phone's app can share its screen itself (an older one can't); need: wireless debugging is wanted
       mirror: this.mirrorVia, mirrorMode: this.mirrorMode, nativeMirror: this.nativeMirrorOk,
       soundVia: this.soundVia, soundMode: this.soundMode, need: this.need,
+      finger: this.finger ? this.finger.state() : null, // unlock the phone with Touch ID or Windows Hello (shared/phonekey.js)
       control: !!(this.control && !this.control.closed), driving: !!this.kvm,
       install: this.install, fullApk: true, appInstall: this.appInstall || null, // appInstall: Phone › Apps › Install Apps (shared/apkinstall.js)
       windows: this.views ? this.views.list() : [],
@@ -300,6 +305,7 @@ class PhoneBridge extends EventEmitter {
   }
 
   _stopAll(message) {
+    this.rest.stop();
     this._epoch++; // an adb lookup still running for the phone that left must not land after this
     this._releaseInput(); // before the control session goes: its button up and hover exit
     this._boundId = null;
@@ -318,6 +324,7 @@ class PhoneBridge extends EventEmitter {
   // ---- setup ----
 
   _kick() {
+    this.rest.kick();
     clearTimeout(this.kickTimer);
     this.kickTimer = setTimeout(() => this._poll(), 50);
   }
@@ -359,6 +366,7 @@ class PhoneBridge extends EventEmitter {
     this._sound();
     if (this.polling || !isPhone(this.server.current)) return;
     const epoch = this._epoch;
+    if (this.state === 'ready' && (this.rest.resting || (this.control && !this.control.closed)) && await this.rest.poll()) return; // ADB rests
     if (this.state === 'ready' && this.control && !this.control.closed) {
       const usb = this.wired && this.wired.serialOf(this.server.current.deviceId);
       if (usb && usb !== this.serial) {
@@ -368,11 +376,12 @@ class PhoneBridge extends EventEmitter {
         this._dropControl();
       } else {
         // Watch for the switch going on (no restart needed).
-        if (this.inputBlocked && this.serial) await this._checkInput(this.serial).catch(() => {});
+        if (this.inputBlocked && this.serial && (this.blockedTurn = (this.blockedTurn || 0) + 1) % 5 === 0) await this._checkInput(this.serial).catch(() => {});
         return;
       }
     }
     if (!this._live(epoch)) return;
+    if (this.rest.slow() && !(this.wired && this.wired.serialOf(this.server.current.deviceId))) return;
     this.polling = true;
     try {
       await this._step(epoch);
@@ -660,6 +669,7 @@ class PhoneBridge extends EventEmitter {
     const d = this._display();
     if (d) s.mouse(ACTION.HOVER_EXIT, 0, 0, d.w, d.h, 0, 0);
     this._set('ready');
+    this.rest.woke();
   }
 
   // The phone copied something (scrcpy sees it even with TwinDesk in the background): it goes
@@ -842,7 +852,7 @@ class PhoneBridge extends EventEmitter {
 
   _take(m) {
     const d = this._display();
-    if (!this.ctl || !d) {
+    if ((!this.ctl && !this.rest.resting) || !d) {
       setImmediate(() => this.server.inject({ t: T.KVM_REFUSE, route: m.route, why: P.REFUSE.NOT_ALLOWED }));
       if (d && (this.viaPhone || (this.state !== 'ready' && this.inputMode !== 'adb'))) { // no wireless debugging (Bluetooth), or chosen: the phone does it itself, once allowed
         this.server.sendToClient({ t: T.PHONE_INPUT_ASK });
@@ -861,10 +871,10 @@ class PhoneBridge extends EventEmitter {
     if (this.inputBlocked) this.emit('popup', 'home', { key: INPUT_BLOCKED });
     // Answer after Kvm's _take returns: it starts its "no answer" timer right after sending kvm.take.
     setImmediate(() => this.server.inject({ t: T.KVM_ACCEPT, route: m.route }));
-    // The screen on for the pointer (WAKEUP does nothing when it's on already). Through scrcpy only:
-    // the phone's own input (Accessibility) can't press it.
-    if (this.control && this.ctl === this.control) this.control.tap(ANDROID.WAKEUP);
+    // The screen on for the pointer, and the PIN pad when it's locked (shared/phonewake.js).
+    (this.phoneWake || (this.phoneWake = new (require('../shared/phonewake.js').PhoneWake)(this))).take();
     this._hover();
+    this.rest.took();
     this.emit('change');
   }
 
@@ -872,7 +882,7 @@ class PhoneBridge extends EventEmitter {
   _pointer(on) {
     const k = this.kvm;
     const now = Date.now();
-    const gap = this.ctl === this.input ? 40 : 8; // through the session (maybe Bluetooth): fewer
+    const gap = this.ctl === this.input ? 40 : 16; // through the session (maybe Bluetooth): fewer
     if (on && now - (this.lastPointer || 0) < gap) {
       clearTimeout(this.pointerTimer);
       this.pointerTimer = setTimeout(() => this._pointer(true), gap);
@@ -971,10 +981,21 @@ class PhoneBridge extends EventEmitter {
     let code = swap ? P.mapKeyFromOtherPlatform(m.code) : m.code;
     const down = m.t === T.K_KEY_DOWN;
 
+    // A dead key (' on US International) types nothing by itself: the next key's text carries it (kvm.js, KeyLayout.press).
+    // Text that goes as it is (é, ç) is typed whole where keys can't make it, and its release goes with it.
+    const held = this.swallowed || (this.swallowed = new Set());
+    if (m.dead) { held.add(m.code); return; }
+    if (!down && held.delete(m.code)) return;
+    if (down && m.tc && /[^\x00-\x7f]/.test(m.tc) && this.ctl !== this.input && !(this.kbViaPhone) && typeof this.ctl.text === 'function') {
+      held.add(m.code);
+      return this.ctl.text(m.tc);
+    }
+
     // Enter in a chat app sends (shared/phonechat.js; the setting is the phone windows' one). Its
     // release goes with it. Through the phone's own input (Accessibility) there's no text to type:
     // Shift+Enter is a key there, which it makes a new line itself.
-    if (chat.isEnter(code)) {
+    const pad = !!this.phoneWake && this.phoneWake.key(code, down); // its PIN pad is up: Enter only confirms
+    if (!pad && chat.isEnter(code)) {
       if (!down && this.enterEaten) {
         this.enterEaten = false;
         return;
@@ -1001,15 +1022,28 @@ class PhoneBridge extends EventEmitter {
     // Else letters by what they type here (an AZERTY Ctrl+A is Ctrl+A there, shared/phonetype.js, #260).
     if (!uhid) code = (this.keyType || (this.keyType = new (require('../shared/phonetype.js').PhoneType)())).fromHelper(code, down, m.ch).code || code;
     const e = this.keys.event(code, down);
-    if (uhidKey(this.ctl, uhid, code, down)) return;
-    if (e) this.ctl.key(down ? ACTION.DOWN : ACTION.UP, e.keycode, e.meta);
+    // With the phone's on-screen keyboard hidden, Android would hand a hardware keyboard's keys to that keyboard
+    // (and show it): the text goes through the phone's Accessibility instead, whatever the mouse goes through.
+    const kb = this.kbViaPhone && !uhid ? this.input : this.ctl;
+    if (kb === this.ctl && uhidKey(this.ctl, uhid, code, down)) return;
+    if (e) kb.key(down ? ACTION.DOWN : ACTION.UP, e.keycode, e.meta, !uhid && kb === this.input && !chat.isEnter(code) ? m.tc : '');
   }
 
   _gesture(m) {
     // A pinch: two fingers on the phone (shared/pinch.js, #222).
     if (m.g === 'zoom') return void (this.pinch || (this.pinch = new (require('../shared/pinch.js').Pinch)())).feed(this.ctl, m, this.kvm, this._display());
-    if (!this.ctl || m.phase === 'begin' || m.phase === 'change') return;
-    const key = { back: ANDROID.BACK, overview: ANDROID.APP_SWITCH, appWindows: ANDROID.APP_SWITCH, desktop: ANDROID.HOME, launcher: ANDROID.ALL_APPS }[m.g];
+    // The Mac's 3 and 4-finger swipes arrive as 'dock' and say what they meant when they end.
+    let g = m.g;
+    if (g === 'dock') {
+      if (m.phase !== 'end' || typeof m.mean !== 'string') return;
+      g = m.mean;
+    } else if (!this.ctl || m.phase === 'begin' || m.phase === 'change') return;
+    if (!this.ctl) return;
+    // What each Mac gesture does on the phone (phone.in, through Accessibility): swipe up = recent apps,
+    // down = notifications, sideways = the app before, spread = home, pinch in = home; two fingers sideways = Back.
+    const system = { back: 'back', overview: 'recents', appWindows: 'notifications', spaceLeft: 'prevApp', spaceRight: 'prevApp', desktop: 'home', launcher: 'home' }[g];
+    if (system && this.ctl === this.input && typeof this.input.system === 'function') return this.input.system(system);
+    const key = { back: ANDROID.BACK, overview: ANDROID.APP_SWITCH, appWindows: ANDROID.APP_SWITCH, desktop: ANDROID.HOME, launcher: ANDROID.ALL_APPS }[g];
     if (key) this.ctl.tap(key);
   }
 

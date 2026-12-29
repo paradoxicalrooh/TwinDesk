@@ -10,6 +10,7 @@ const dgram = require('dgram');
 const os = require('os');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const Ports = require('../shared/ports.js');
 
 const RETRY_BIND_MS = 5000;
 
@@ -44,7 +45,7 @@ class Discovery extends EventEmitter {
   constructor(self) {
     super();
     this.reclaim = !!self.rc;
-    this.self = { id: self.id, name: self.name, fp: self.fp || '', os: P.OS.LINUX, port: self.port || P.PORT };
+    this.self = { id: self.id, name: self.name, fp: self.fp || '', os: P.OS.LINUX, port: self.port || Ports.tcp() };
     this.found = new Map(); // id -> {id, name, os, address, port, fp, lastSeen, invited}
     this.status = { on: false, error: '' };
     this.waiters = new Map(); // address -> resolve(device) for unicast probes
@@ -57,6 +58,7 @@ class Discovery extends EventEmitter {
 
   start() {
     this._bind();
+    this.standard = Ports.standard((buf, rinfo, via) => this._onMessage(buf, rinfo, via)); // another UDP port chosen: the standard one too
     // One timer for all three (one wakeup every BEACON_MS): the beacon, the stale ones gone, and
     // every PROBE_MS a probe. Beacons stay at BEACON_MS: other computers drop us after DEVICE_STALE_MS.
     let n = 0;
@@ -69,6 +71,8 @@ class Discovery extends EventEmitter {
   }
 
   stop() {
+    if (this.standard) this.standard.close();
+    this.standard = null;
     for (const t of this.timers) clearInterval(t);
     clearTimeout(this.bindTimer);
     if (this.sock) try { this.sock.close(); } catch (e) { /* closed */ }
@@ -78,7 +82,7 @@ class Discovery extends EventEmitter {
   // On the network first; Bluetooth adds the ones it alone sees (ble: true, address 'ble:…').
   list() {
     const out = [...this.found.values()]
-      .map(({ id, name, os: o, address, port, fp, invited }) => ({ id, name, os: o, address, port, fp, invited: !!invited }));
+      .map(({ id, name, os: o, address, port, fp, invited, free, tv }) => ({ id, name, os: o, address, port, fp, invited: !!invited, free, tv }));
     for (const x of this.extras) for (const d of x.list()) if (d.id !== this.self.id && !out.some((o) => o.id === d.id)) out.push({ ...d, invited: !!d.invited });
     return out.sort((a, b) => (b.invited - a.invited) || a.name.localeCompare(b.name));
   }
@@ -115,16 +119,17 @@ class Discovery extends EventEmitter {
   }
 
   // Ask a phone at address to connect to us (the phone tile; a phone has no server to pair with).
-  invite(address) {
+  // auto: not asked by a person (shared/autophone.js); a phone in a session ignores it.
+  invite(address, auto = false) {
     if (String(address).startsWith('ble:')) {
       for (const x of this.extras) {
         const d = x.invite && x.list().find((e) => e.address === address);
-        if (d) return x.invite(d.id);
+        if (d) return x.invite(d.id, !auto);
       }
       return;
     }
     const { id, name, os: o, port, fp } = this.self;
-    this._send({ t: P.T.INVITE, v: P.PROTOCOL_VERSION, id, name, os: o, port, fp }, address);
+    this._send({ t: P.T.INVITE, v: P.PROTOCOL_VERSION, id, name, os: o, port, fp, ...(auto ? { auto: 1 } : {}) }, address);
   }
 
   // Refresh: what was found is forgotten (an invite stays), and whoever is there answers again.
@@ -165,7 +170,7 @@ class Discovery extends EventEmitter {
       this.bindTimer = setTimeout(() => this._bind(), RETRY_BIND_MS);
     });
     this.sock = sock;
-    sock.bind(P.DISCOVERY_PORT, () => {
+    sock.bind(Ports.udp(), () => {
       sock.setBroadcast(true);
       this._setStatus(true, '');
       this._beacon();
@@ -197,18 +202,23 @@ class Discovery extends EventEmitter {
     for (const target of this._targets()) this._send(msg, target);
   }
 
-  _send(msg, address, port) {
+  _send(msg, address, port, via) {
     if (!this.sock) return;
-    this.sock.send(Buffer.from(JSON.stringify(msg)), port || P.DISCOVERY_PORT, address, (err) => {
+    const sent = (err) => {
       if (!err) return;
+      // No IPv4 interface is up yet (Wi-Fi still connecting, cable out): the limited broadcast has
+      // no route (ENETUNREACH/ENETDOWN). The next beacon tries again, so don't log it as a failure.
+      if (address === '255.255.255.255' && !interfaces().length && (err.code === 'ENETUNREACH' || err.code === 'EHOSTUNREACH' || err.code === 'ENETDOWN')) return;
       const key = address + ':' + err.code;
       if (this.sendErrors.has(key)) return;
       this.sendErrors.add(key);
       console.error('[discovery] send to ' + address + ' failed: ' + (err.code || err.message));
-    });
+    };
+    const b = Buffer.from(JSON.stringify(msg));
+    for (const p of port ? [port] : Ports.udpAll()) (via || this.sock).send(b, p, address, sent);
   }
 
-  _onMessage(buf, rinfo) {
+  _onMessage(buf, rinfo, via) { // via: the socket it came to, when not ours (Ports.standard)
     let m;
     try {
       m = JSON.parse(buf.toString('utf8'));
@@ -216,7 +226,7 @@ class Discovery extends EventEmitter {
       return;
     }
     if (!m || m.v !== P.PROTOCOL_VERSION || typeof m.id !== 'string' || m.id === this.self.id) return;
-    if (m.t === P.T.PROBE) return this._send(this._beaconMsg(), rinfo.address, rinfo.port);
+    if (m.t === P.T.PROBE) return this._send(this._beaconMsg(), rinfo.address, rinfo.port, via);
     if (m.t !== P.T.BEACON && m.t !== P.T.INVITE) return;
     const port = Number.isInteger(m.port) && m.port > 0 && m.port < 65536 ? m.port : P.PORT;
     // Older beacons came only from Macs.
@@ -231,6 +241,7 @@ class Discovery extends EventEmitter {
       fp: P.normFingerprint(m.fp),
       lastSeen: Date.now(),
       invited: (old && old.invited) || m.t === P.T.INVITE,
+      free: m.free === 1, // a phone that is in no session now (shared/autophone.js)
       tv: m.tv === 1, // TwinDesk TV (android-tv/): a phone for the protocol, a TV in the lists (UI.osOf)
     };
     this.found.set(m.id, d);

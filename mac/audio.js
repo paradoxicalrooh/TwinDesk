@@ -11,6 +11,7 @@ const path = require('path');
 const { BrowserWindow, ipcMain } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+const OnePort = require('../shared/oneport.js');
 const { Routes } = require('../shared/sound-route.js');
 
 const DROP_MS = 30000;
@@ -25,7 +26,7 @@ class Audio extends EventEmitter {
     this.routes = new Routes({
       send: (m) => this.server.current && this.server.sendToClient(m), toWin: (m) => this._toWin('route', m), cfg: () => this.cfg,
       peerId: () => (this.server.current && this.server.current.deviceId) || '', save: saveSettings,
-      onChange: () => this.emit('change'), receiving: () => !!(this.receiving && this.receiving.status === 'live'),
+      onChange: () => this.emit('change'), onShared: () => this.evaluate(), receiving: () => !!(this.receiving && this.receiving.status === 'live'),
     });
     this.saidSync = null; // Keep speakers in sync, as last said to it while sending
     this.win = null;
@@ -66,7 +67,7 @@ class Audio extends EventEmitter {
     ipcMain.on('audio:out', (e, m) => {
       if (!this._fromWin(e)) return;
       const ours = m.dir === 'm2w' ? this.sending : this.receiving;
-      if (ours && m.session === ours.session) this.server.sendToClient(m);
+      if (ours && m.session === ours.session) this.server.sendToClient(m.t === P.T.AUDIO_OFFER && this.cfg.buffer ? { ...m, buffer: this.cfg.buffer } : m); // buffer: a phone plays with ours
     });
     ipcMain.on('audio:state', (e, s) => {
       if (!this._fromWin(e) || !s) return;
@@ -130,7 +131,7 @@ class Audio extends EventEmitter {
   // m2w: start or stop sending to match the switches.
   async evaluate() {
     const screenCarries = this.stream.audio.on;
-    const want = !!(this._on('send') && this.peerAccepts && this.server.current && !screenCarries);
+    const want = !!(this._on('send') && this.peerAccepts && this.server.current && !screenCarries && !this.routes.duplicateSend()); // the same headset there and here has it already (#764)
     if (want && !this.sending) {
       const session = ++this.sendSession;
       this.sending = { session, status: 'starting' };
@@ -141,7 +142,7 @@ class Audio extends EventEmitter {
         this.sending = { session, status: `error: ${this.hub.error}` };
         return this.emit('change');
       }
-      this._toWin('send-start', { session, ice: (this.server.current && this.server.current.ice) || null });
+      this._toWin('send-start', { session, ice: (this.server.current && this.server.current.ice) || OnePort.of(this.server) });
     } else if (!want && this.sending) {
       this._stopSend(true);
     }
@@ -182,7 +183,7 @@ class Audio extends EventEmitter {
     if (!this._on('receive')) return;
     this.receiving = { session: m.session, status: 'connecting' };
     await this._ensureWin();
-    this._toWin('recv', { session: m.session, sdp: m.sdp, ice: (this.server.current && this.server.current.ice) || null });
+    this._toWin('recv', { session: m.session, sdp: m.sdp, ice: (this.server.current && this.server.current.ice) || OnePort.of(this.server) });
     this._syncAudioSticky();
     this.emit('change');
   }

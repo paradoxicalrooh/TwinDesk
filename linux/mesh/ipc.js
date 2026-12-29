@@ -11,9 +11,11 @@ const { apply } = require('./settings');
 // ctx: hub, link (the selected device's facade), discovery, screen, clip, kvm, terminal, fileDrop, smb, apps, phone, phoneViews, connectPhoneDev(d), settings, save(), push(), buildState(),
 //      checkFirewall(), fixFirewall(), setStartup(on)
 function setupIpc(ctx) {
+  require('../../shared/preset-input.js').registerRecorder(ipcMain, ctx.kvm);
   const { hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, settings } = ctx;
 
-  const handle = (name, fn) => ipcMain.handle(name, (_e, ...args) => fn(...args));
+  const calls = {}; // by name, for the plugins that may change settings (shared/plugin-services.js)
+  const handle = (name, fn) => { calls[name] = fn; ipcMain.handle(name, (_e, ...args) => fn(...args)); };
   const change = (section, partial, after) => {
     if (!apply(settings, section, partial)) return;
     ctx.save();
@@ -27,10 +29,13 @@ function setupIpc(ctx) {
     if (!require('../../shared/i18n.js').savedLanguage(language)) return;
     change('ui', { language }, () => ctx.onLanguage());
   });
-  // General › Appearance: { theme } and/or { accent } ('' follows the system); local only.
-  handle('setLook', (o) => o && typeof o === 'object' && change('ui', {
-    ...(typeof o.theme === 'string' ? { theme: o.theme } : {}), ...(typeof o.accent === 'string' ? { accent: o.accent } : {}),
-  }, () => ctx.onLook && ctx.onLook()));
+  // General › Appearance: { style }, { theme }, { accent } ('' follows the system) and/or { themeAccent } (a theme's own), { backdrop } ('solid' or ''), { tray } ('plain' or ''), { logo } (shared/look.js); local only.
+  // {}: the plugins' themes changed (shared/plugins-app.js), so only the window is told.
+  handle('setLook', (o) => {
+    if (!o || typeof o !== 'object') return;
+    const p = Object.fromEntries(['style', 'theme', 'accent', 'themeAccent', 'backdrop', 'tray', 'logo'].filter((k) => typeof o[k] === 'string').map((k) => [k, o[k]]));
+    if (Object.keys(p).length) change('ui', p, () => ctx.onLook && ctx.onLook()); else ctx.push();
+  });
   // Calls, Messages and Photos (shared/phonehub.js, loaded the first time it's used).
   handle('hub', (r) => ctx.phoneHub().act(r));
   handle('agentsAction', (op, payload) => ctx.agentRuntime ? ctx.agentRuntime().action(op, payload) : { ok: false, error: 'Not ready' });
@@ -168,6 +173,12 @@ function setupIpc(ctx) {
     change('app', appSettings, () => ctx.onApp && ctx.onApp());
   });
   handle('setProximityLock', (on) => {
+    if (on && typeof on === 'object' && typeof on.away === 'boolean') { // Lock when the phone moves away: {away}
+      if (on.away && !ctx.proximityLock?.supported) return;
+      if (!on.away) ctx.proximityLock?.cancel();
+      change('app', { proximityLockAway: on.away }, () => { ctx.proximityLock?.apply?.(); ctx.phoneState?.apply(); });
+      return;
+    }
     if (typeof on !== 'boolean' || (on && !ctx.proximityLock?.supported)) return;
     if (!on) ctx.proximityLock?.cancel();
     change('app', { proximityLock: on }, () => ctx.proximityLock?.apply?.()); // Linux: the session watcher starts or stops
@@ -176,6 +187,7 @@ function setupIpc(ctx) {
     const p = partial || {};
     const next = {};
     if (typeof p.auto === 'boolean') next.auto = p.auto;
+    if (typeof p.remind === 'boolean') next.remind = p.remind;
     if (typeof p.skipped === 'string') next.skipped = p.skipped;
     if (typeof p.install === 'boolean') next.install = p.install;
     change('updates', next, () => { if ('install' in next) ctx.updates.setInstall(next.install); ctx.updates.start(); });
@@ -194,12 +206,15 @@ function setupIpc(ctx) {
     if (a) shell.openExternal(a.url);
   });
   handle('clearHistory', () => clip.clearHistory());
+  handle('clearNotifHistory', () => notifs.clearHistory());
+  handle('pinHistory', (arg) => arg && clip.pinHistory(Number(arg.index), arg.on === true)); // shared/cliprecent.js
   handle('setTab', (tab) => change('ui', { tab }));
   handle('setChats', (on) => { change('ui', { chats: on === true }); if (ctx.chats && ctx.chats()) ctx.chats().sync(); }); // Messages: WhatsApp, Telegram and Instagram there too
-  handle('setOverview', (o) => o && typeof o === 'object' && change('ui', { overview: { ...settings.ui.overview, ...o } })); // General › Overview // invalid names fall back in normalize()
   handle('setMulti', (on) => require('../multi').set(on === true)); // Multi-device off: TwinDesk restarts one to one
   handle('relaunch', () => { app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.quit(); }); // General › Advanced: a setting read at startup
-  handle('setAudio', (partial) => change('audio', partial, () => {
+  // Audio's settings changed (this window, a script through the Local API, or the other computer):
+  // the sound, the microphone and the phone's parts that follow them.
+  const applyAudio = (partial) => {
     sound.apply();
     const mic = ctx.loadMic && ctx.loadMic(); // Microphone: loaded when first on
     if (mic) mic.apply();
@@ -207,14 +222,18 @@ function setupIpc(ctx) {
     // Media controls: made for every phone when turned on; off, each one stops. The Bluetooth speaker: loaded when first on.
     if (partial && 'phoneMedia' in partial && ctx.nowPlaying) ctx.nowPlaying.apply();
     if (partial && 'phoneBt' in partial && ctx.btAudio) ctx.btAudio.apply(); else if (partial && 'phoneBt' in partial) ctx.loadBtAudio();
-  }));
+  };
+  handle('setAudio', (partial) => change('audio', partial, () => { applyAudio(partial); if (ctx.mediaTray) ctx.mediaTray.update(); })); // and the Media icon in the tray
   // Audio › the mixer (shared/ui-sound-mix.js): a device's speakers for our sound (out) or ours for its (in);
   // this computer's own speakers' volume (read with no level).
   handle('soundRoute', (o) => { if (o && typeof o === 'object' && typeof o.id === 'string' && (Array.isArray(o.outs) || o.outs === null)) sound.setRoute(o.id, o.dir === 'in' ? 'in' : 'out', o.outs); ctx.push(); });
   handle('soundSpeakers', (list) => { if (Array.isArray(list) && list.length <= 32 && sound.setSpeakers) sound.setSpeakers(list); }); // this computer's speakers, from the settings window (every device's mixer lists them)
   handle('soundOwn', (v) => { const o = ctx.ownSound && ctx.ownSound(); if (!o) return; if (Array.isArray(v) && v.length <= 8) o.set(v); else if (v && typeof v === 'object' && typeof v.mode === 'string') o.mode(v.mode); else if (v && typeof v === 'object' && typeof v.def === 'string') o.setDefault(v.def); ctx.push(); }); // This device: System default or Choose devices (shared/own-sound.js)
   handle('soundVolume', (level) => require('../../shared/sound-local.js').volume(process.platform, kvm.helper, level).catch(() => ({ volume: null })));
-  handle('phoneMedia', (m) => m && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
+  handle('phoneMedia', (m) => m && !(ctx.ancs && ctx.ancs.mediaButton(ctx.nowPlaying ? ctx.nowPlaying.view : null, String(m.a || ''))) && ctx.nowPlaying && ctx.nowPlaying.control(String(m.a || ''), m.pos));
+  // What plays on this computer, asked only while the media card shows it (shared/ownmedia.js).
+  let ownMedia = null;
+  handle('pcMedia', (m) => (ownMedia = ownMedia || require('../../shared/ownmedia.js').ownMedia())(m && typeof m === 'object' ? m : null));
   handle('phoneBtPick', (id) => typeof id === 'string' && id && ctx.btAudio && ctx.btAudio.pick(id));
   handle('setTerminal', (partial) => {
     const p = partial && typeof partial === 'object' ? { enabled: partial.enabled, allowMac: partial.allowMac } : {};
@@ -229,10 +248,12 @@ function setupIpc(ctx) {
   handle('launchApp', (id) => { if (!macPeer()) peerApps.launch(id); else { apps.launch(id); screen.ensureHidden(); } });
   handle('pinApp', (id) => typeof id === 'string' && macPeer() && apps.pin(id, true)); // a launcher in the app menu
   handle('setMacApps', (partial) => change('macApps', partial, () => peerApps.apply()));
+  handle('ownApps', () => (pcApps && pcApps.ownApps ? pcApps.ownApps() : [])); // Apps › Apps it can open (shared/ui-apps-share.js)
   handle('setPcApps', (partial) => change('pcApps', partial, () => { pcApps.apply(); pcApps.input.release(); if (peerApps) peerApps.apply(); }));
+  handle('flickPreview', (arriving, drag) => (ctx.flick && ctx.flick() ? ctx.flick().preview(arriving === true, drag === true) : ''));
   handle('setFiles', (partial) => {
     // shareOn/shareFolder only change through share()/unshare()
-    const p = partial && typeof partial === 'object' ? { dropToMac: partial.dropToMac, mountMac: partial.mountMac, acceptFromMac: partial.acceptFromMac, edgeDrag: partial.edgeDrag,
+    const p = partial && typeof partial === 'object' ? { dropToMac: partial.dropToMac, mountMac: partial.mountMac, acceptFromMac: partial.acceptFromMac, edgeDrag: partial.edgeDrag, flick: partial.flick, dragShow: typeof partial.dragShow === 'boolean' ? partial.dragShow : undefined, dragStyle: partial.dragStyle, flickThrow: typeof partial.flickThrow === 'boolean' ? partial.flickThrow : undefined, flickOpen: typeof partial.flickOpen === 'boolean' ? partial.flickOpen : undefined,
       shortcuts: partial.shortcuts, copyKeys: partial.copyKeys, pasteKeys: partial.pasteKeys, outboxHours: [0, 1, 24, 168].includes(partial.outboxHours) ? partial.outboxHours : undefined, clipReceived: typeof partial.clipReceived === 'boolean' ? partial.clipReceived : undefined,
       // Show shared folders from (Multi-device): 'all' or the device ids picked
       mountFrom: partial.mountFrom === 'all' ? 'all' : Array.isArray(partial.mountFrom) ? partial.mountFrom.filter((x) => typeof x === 'string').slice(0, 32) : undefined , shelf: typeof partial.shelf === 'boolean' ? partial.shelf : undefined } : {};
@@ -298,22 +319,43 @@ function setupIpc(ctx) {
     const p = partial && typeof partial === 'object' ? { send: partial.send, receive: partial.receive, hideText: partial.hideText } : {};
     Object.keys(p).forEach((k) => p[k] === undefined && delete p[k]);
     if (partial && typeof partial.batteryAlerts === 'boolean') p.batteryAlerts = partial.batteryAlerts;
+    if (partial && typeof partial.disconnectAlerts === 'boolean') p.disconnectAlerts = partial.disconnectAlerts;
     Object.assign(p, require('../../shared/notifrules.js').clean(partial, settings.notifs)); // style, otpCopy, quiet, phoneApps
     change('notifs', p, () => {
       ctx.batteryAlerts.setting(settings.notifs.batteryAlerts);
+      if (ctx.disconnectAlerts && !settings.notifs.disconnectAlerts) ctx.disconnectAlerts.reset();
       notifs.applySettings();
+      ctx.phoneState?.apply();
     });
   });
   handle('muteNotifApp', (arg) => arg && typeof arg.app === 'string' && notifs.setMuted(arg.app.slice(0, 300), arg.muted === true));
+  // iPhone notifications/calls/now-playing/battery over Bluetooth (ANCS; shared/ancsmanager.js).
+  handle('setAncs', (partial) => change('ancs', require('../../shared/ancsmanager.js').merge(settings.ancs, partial), () => { if (ctx.ancs) ctx.ancs.applySettings(); }));
+  // Pairing the iPhone over Bluetooth from here (shared/ancsmanager.js bond): on {watch}, or off.
+  handle('ancsBond', (o) => {
+    if (!ctx.ancs) return;
+    if (!o) ctx.ancs.bondStop(ctx.tellBond);
+    else ctx.ancs.bond(ctx.deviceName(), { watch: o.watch === true, tell: ctx.tellBond });
+  });
+  handle('iphoneBt', (op) => { // Set up for its messages and contacts (linux/iphonebt.js); 'ask': its switches show on the iPhone
+    if (op === 'ask') { kvm.helper.send('ancsAsk', {}); return undefined; }
+    return require('../iphonebt.js').act(op);
+  });
+  handle('ancsScan', () => { if (ctx.ancs) ctx.ancs.scan(); }); // this computer's Bluetooth, and the iPhones paired with it
+  handle('ancsMedia', (m) => { if (ctx.ancs) ctx.ancs.mediaControl(String((m && m.a) || m || '')); });
+  handle('ancsCall', (m) => { if (ctx.ancs) ctx.ancs.callAction(m && m.uid, String((m && m.a) || '')); });
+  handle('ancsDo', (m) => (ctx.ancs ? ctx.ancs.act(m) : undefined)); // the iPhone's Calls and Messages pages (shared/ancsmanager.js act)
   handle('cancelDrop', () => fileDrop.cancel());
   handle('pauseSend', (batch) => typeof batch === 'string' && fileDrop.pause(batch));
   handle('resumeSend', (id) => typeof id === 'string' && fileDrop.resume(id));
   handle('forgetSend', (id) => typeof id === 'string' && fileDrop.forget(id));
+  handle('transfer', (m) => { if (m && typeof m.op === 'string' && ctx.fileQueue()) ctx.fileQueue().act(m.op, m.id); });
   // Activity › Show in folder: index into the received list, never a path from the page.
   handle('revealDrop', (index) => {
     const recv = ctx.fileRecv;
     if (recv && typeof recv.reveal === 'function') recv.reveal(index);
   });
+  ipcMain.on('dragReceived', (e, at) => ctx.fileRecv && require('../../shared/received.js').dragOut(e.sender, ctx.fileRecv.recent, at)); // Files › Recent: out of the window
   handle('clearFiles', () => ctx.clearFiles && ctx.clearFiles());
   handle('showFileShelf', (view) => ctx.showFileShelf && ctx.showFileShelf({ view: view === 'shelf' ? 'shelf' : 'recent' })); // File Shelf (shared/file-shelf.js)
   handle('setPcScreen', (partial) => {
@@ -329,7 +371,7 @@ function setupIpc(ctx) {
   phone('disconnectPhone', () => { ctx.proximityLock?.cancel(); return ctx.phone.disconnect(); });
   handle('setPhone', (partial) => change('phone', partial, () => {
     if (partial && 'input' in partial && ctx.phone) ctx.phone.bridge.tellVia();
-    if (partial && ('input' in partial || 'mirror' in partial || 'soundVia' in partial) && ctx.phone) for (const u of ctx.phone.all || []) u.bridge.modesChanged(); // ADB or Native (shared/phonemodes.js), every phone
+    if (partial && ('input' in partial || 'mirror' in partial || 'soundVia' in partial || 'adbHold' in partial) && ctx.phone) for (const u of ctx.phone.all || []) u.bridge.modesChanged(); // ADB or Native (shared/phonemodes.js), every phone
     if (partial && ('enterSends' in partial || 'arrowSwipe' in partial) && ctx.phoneViews) ctx.phoneViews.applyOpts();
   }));
   // The phone as a drive (phonedrive.js). The Mount page's switch: off unmounts and stops
@@ -359,7 +401,7 @@ function setupIpc(ctx) {
   handle('setModules', (m) => {
     if (!m || typeof m !== 'object') return;
     const Mods = require('../../shared/modules.js');
-    settings.modules = typeof m.restored === 'string' ? Mods.restored(settings.modules, m.restored) : Mods.set(settings.modules, String(m.id), m.on === true, m.wasOn === true);
+    settings.modules = typeof m.restored === 'string' ? Mods.restored(settings.modules, m.restored) : Mods.set(settings.modules, String(m.id), m.on === true, m.wasOn === true, m.gone === true);
     ctx.save();
     ctx.push();
   });
@@ -367,6 +409,7 @@ function setupIpc(ctx) {
   handle('iosSign', (o) => require('../../shared/iossign-host.js').act(ctx.iosSign && ctx.iosSign(), require('electron').dialog, o));
   handle('iosSignIpa', () => require('../../shared/iossign-host.js').pickIpa(ctx.iosSign && ctx.iosSign(), require('electron').dialog));
   // The Deck page (shared/ui-deck.js): the layout, Try (runs a button here), the app picker.
+  handle('deckOn', (v) => { const d = ctx.deck && ctx.deck(); if (d) d.turn(v === true); }); // the page's switch
   handle('deckSave', (layout) => { const d = ctx.deck && ctx.deck(); if (d && layout && typeof layout === 'object') d.save(layout); });
   handle('deckTry', (action) => { const d = ctx.deck && ctx.deck(); if (d && action && typeof action === 'object') d.exec(action).catch(() => {}); });
   handle('deckApps', () => { const d = ctx.deck && ctx.deck(); return d ? d.apps().catch(() => []) : []; });
@@ -429,6 +472,28 @@ function setupIpc(ctx) {
   phone('phoneRetry', (id) => { const u = typeof id === 'string' && id ? ctx.phone.unit(id.slice(0, 64)) : null; (u || ctx.phone).bridge.retry(); }); // also Set Up, when nothing used wireless debugging
   phone('phoneInstallFull', () => ctx.phone.bridge.installFull());
   phone('phoneInstallApps', () => require('../../shared/apkinstall.js').choose(ctx.phone.bridge, (s) => (ctx.t ? ctx.t(s) : s))); // Phone › Apps › Install Apps
+  // Phone apps: the work profile's and cloned apps, and Manage (shared/phoneapps.js, loaded when first asked).
+  let phoneApps = null;
+  handle('phoneApps', (o) => (phoneApps ||= require('../../shared/phoneapps.js').forBridge({
+    bridge: () => ctx.phone && ctx.phone.bridge, views: () => ctx.phoneViews, settings: () => settings.phone,
+    save: (partial) => change('phone', partial),
+  })).act(o));
+  // Connection › the phone's preinstalled apps (shared/sysapps.js), the active phone's.
+  let sysApps = null;
+  handle('sysApps', async (o) => {
+    if (!sysApps) {
+      const { SysApps } = require('../../shared/sysapps.js');
+      sysApps = new SysApps({
+        adb: () => ctx.phone && ctx.phone.bridge && ctx.phone.bridge.adb,
+        serial: () => { const b = ctx.phone && ctx.phone.bridge; return b && b.state === 'ready' && b.serial ? b.serial : null; },
+      });
+    }
+    const a = o && o.a;
+    if (a === 'remove') return sysApps.remove(String(o.pkg || ''));
+    if (a === 'restore') return sysApps.restore(String(o.pkg || ''));
+    return sysApps.list();
+  });
+  handle('textBackup', () => ctx.phoneHub().textBackup()); // Messages › Back up texts and calls (shared/textbackup.js)
   handle('phoneAssets', () => (ctx.phone ? ctx.phone.assetsView() : { wallpaper: '', apps: [] }));
   handle('skipSetup', () => change('setup', { skipped: ctx.buildState().setup.missing, done: true }));
   handle('checkFirewall', () => ctx.checkFirewall());
@@ -446,7 +511,8 @@ function setupIpc(ctx) {
   handle('setNet', (partial) => {
     if (partial?.ble === false && settings.net.ble !== false) ctx.proximityLock?.reset();
     const { blePc, ...rest } = partial && typeof partial === 'object' ? partial : {};
-    change('net', rest, () => ctx.applyNet());
+    change('net', rest, () => { ctx.applyNet(); ctx.phoneState?.apply(); });
+    if (rest.autoPhone === true) require('../../shared/autophone.js').kick();
   });
   handle('setMesh', (partial) => change('mesh', partial, () => ctx.applyMesh && ctx.applyMesh()));
   // Debug (shared/debug-start.js, docs/debug.md): ask any device of the mesh; who may debug this computer.
@@ -480,7 +546,7 @@ function setupIpc(ctx) {
 
   // Mesh managers (shared/mesh-mgr.js): manager mode, a computer added or let go, its Biometric unlock,
   // this computer's answer to a manager, Revoke, and a manager's action.
-  // Camera & Controller › Controller (shared/pad-share.js): a window's controller state, and the settings.
+  // the Controller page (shared/pad-share.js): a window's controller state, and the settings.
   ipcMain.on('padState', (_e, st) => { const p = ctx.padShare(); if (p) p.fromWindow(st); });
   handle('setPads', (o) => { const p = ctx.padShare(); if (p && o && typeof o === 'object') p.set(o); });
   handle('setMgr', (o) => {
@@ -538,7 +604,7 @@ function setupIpc(ctx) {
     if (!c || typeof id !== 'string' || !F[feature] || !F[feature][dir] || typeof on !== 'boolean') return;
     if (id === hub.selectedId) {
       const [sec, key] = F[feature][dir];
-      return change(sec, { [key]: on }, AFTER[sec]);
+      return change(sec, { [key]: on }, AFTER[sec] && (() => AFTER[sec]({ [key]: on })));
     }
     c.set(id, feature, dir, on);
     ctx.push();
@@ -549,14 +615,14 @@ function setupIpc(ctx) {
     clipboard: () => clip.applySettings(),
     monitor: () => { if (ctx.viewers && ctx.viewers()) ctx.viewers().each((v) => v.applyAudio()); else screen.applyAudio(); pcScreen.apply(); }, // pacing (pair.sync 'pace'); Steady: a new session
     notifs: () => notifs.applySettings(),
-    audio: () => sound.apply(),
+    audio: (partial) => applyAudio(partial), // the microphone too: a script's micSend turns it on (#482)
     kvm: () => kvm.applyConfig(),
     pcApps: () => { pcApps.apply(); pcApps.input.release(); },
     macApps: () => peerApps.apply(),
     terminal: () => { terminal.apply(); sshd.apply(); },
     files: () => { smb.applyMount(); kvm.applyConfig(); fileClip.apply(); },
   };
-  return { set: (section, partial) => change(section, partial, AFTER[section]) };
+  return { calls, set: (section, partial) => change(section, partial, AFTER[section] && (() => AFTER[section](partial))) };
 }
 
 module.exports = setupIpc;

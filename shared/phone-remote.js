@@ -44,6 +44,26 @@ function padBytes(m) {
   return b;
 }
 const PAD_ZERO = padBytes({});
+const PAD_USING_MS = 5000; // nothing pressed or moved for this long: the controller isn't "in use" (it stays plugged in)
+// Something is held in the feed's bytes: a button, a trigger, or a stick past where a resting one drifts.
+const padTouched = (b) => b.readUInt16LE(0) !== 0 || b[10] > 25 || b[11] > 25 || [2, 4, 6, 8].some((at) => Math.abs(b.readInt16LE(at)) > 5000);
+// A DualShock 4 with its gyro (a driver with motion: windows/gamepad.js, linux/gamepad.js): 28 bytes, the 12 with bits
+// 14 (PS) and 15 (the touchpad's click) too, i16 gyro x y z (1/16 degree a second), i16 accelerometer x y z (1/8192 g),
+// u16 touch x y (0xFFFF: no finger; 1920 by 943).
+function motionBytes(m) {
+  const b = Buffer.alloc(28);
+  padBytes(m).copy(b);
+  b.writeUInt16LE((Number(m.b) >>> 0) & 0xffff, 0);
+  const three = (v, k, at) => { for (let i = 0; i < 3; i++) b.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round((Number(Array.isArray(v) && v[i]) || 0) * k))), at + 2 * i); };
+  three(m.g, 16, 12);
+  three(Array.isArray(m.a) ? m.a : [0, 1, 0], 8192, 18); // held level when it doesn't say
+  const on = Array.isArray(m.tp) && m.tp.length === 2 && m.tp.every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
+  b.writeUInt16LE(on ? Math.round(m.tp[0] * 1919) : 0xffff, 24);
+  b.writeUInt16LE(on ? Math.round(m.tp[1] * 942) : 0xffff, 26);
+  return b;
+}
+const MOTION_ZERO = motionBytes({});
+const GYRO_MS = 120; // no word of the phone's turning for this long: it isn't turning (a stalled connection doesn't spin the view)
 
 class PhoneRemote {
   constructor({ server, helper, getSettings, atHome, onChange = () => {}, loadPad = null, padNote = '', save = () => {} }) {
@@ -79,12 +99,15 @@ class PhoneRemote {
       const text = [...m.text.replace(/\p{Cc}/gu, '')].slice(0, 64).join('');
       if (text && this._take(m.voice === true)) this.helper.send('type', { text });
     });
-    on(T.REMOTE_PAD, (m) => this.padProc && this._take() && this.padProc.stdin.write(padBytes(m)));
+    on(T.REMOTE_PAD, (m) => { if (this.padProc && this._take()) { this._pad(m); if (padTouched(padBytes(m))) this._padUsed(true); } });
+    // Its PS or Xbox button on the phone: the other controller here, where there's a choice (remote.state padKinds).
+    on(T.REMOTE_PAD_KIND, (m) => { if (this._kinds().includes(m.kind) && m.kind !== this.padKind && this.padProc && !this.why) this.setPadKind(m.kind); });
     // The presentation remote's laser: a red dot that follows the pointer, while Remote takes the phone's input.
     on(T.REMOTE_LASER, (m) => this.laserSet(m.on === true && !this.why));
     on(T.REMOTE_RELEASE, () => {
       this.laserSet(false);
       this.release();
+      this._padUsed(false);
       this.opened = false; // the page closed
       this.onChange();
     });
@@ -152,6 +175,31 @@ class PhoneRemote {
     this.onChange();
   }
 
+  // The controllers the phone may choose from: known once the driver is loaded.
+  _kinds() { return (this.pad && this.pad.kinds) || []; }
+
+  _pad(m) {
+    const p = this.padProc;
+    if (!this.padMotion) return p.stdin.write(padBytes(m));
+    clearTimeout(this.gyroTimer);
+    p.stdin.write(motionBytes(m));
+    if (Array.isArray(m.g) && m.g.some((v) => v)) this.gyroTimer = setTimeout(() => { if (this.padProc === p) p.stdin.write(motionBytes({ ...m, g: null })); }, GYRO_MS);
+  }
+
+  // The controller is played now (Home's Controller card): until its page closes, or a while after the last press.
+  _padUsed(on) {
+    clearTimeout(this.padUsedTimer);
+    if (on) this.padUsedTimer = setTimeout(() => this._padUsed(false), PAD_USING_MS);
+    if (on === !!this.padUsed) return;
+    this.padUsed = on;
+    this.onChange();
+  }
+
+  _padZero(p) {
+    clearTimeout(this.gyroTimer);
+    p.stdin.write(this.padMotion ? MOTION_ZERO : PAD_ZERO);
+  }
+
   // Which controller (#266): 'xbox' (an Xbox 360 controller) or 'ds4' (a PlayStation DualShock 4).
   get padKind() {
     const r = this.getSettings().remote;
@@ -196,23 +244,26 @@ class PhoneRemote {
       return;
     }
     if (!this.padOn || this.padProc || !isPhone(this.server.current)) return;
+    const motion = this.pad.motion === true && this.padKind === 'ds4';
     const p = this.pad.feed((code) => {
       if (this.padProc !== p) return;
       this.padProc = null;
       if (this.padOn && code !== 0 && code !== null) this.padMessage = 'The controller stopped: turn Real gamepad off and on again';
       this._state();
       this.onChange();
-    }, this.padKind);
+    }, this.padKind, { motion });
     this.padProc = p;
+    this.padMotion = motion;
     this._state();
     this.onChange();
   }
 
   _padStop() {
     const p = this.padProc;
+    this._padUsed(false);
     if (!p) return;
     this.padProc = null; // unplugged when its stdin closes
-    p.stdin.write(PAD_ZERO);
+    this._padZero(p);
     p.stdin.end();
     setTimeout(() => { try { p.kill(); } catch {} }, 2000);
   }
@@ -226,7 +277,7 @@ class PhoneRemote {
   _state() {
     if (!isPhone(this.server.current)) return;
     const why = this.why;
-    this.server.sendToClient({ t: T.REMOTE_STATE, allowed: !why, off: !this.allow, why, pad: !why && !!this.padProc, text: this.canType, voice: !this.voiceWhy, voiceWhy: this.voiceWhy }); // off: the page offers Turn on (pair.sync)
+    this.server.sendToClient({ t: T.REMOTE_STATE, allowed: !why, off: !this.allow, why, pad: !why && !!this.padProc, ...(this.padProc ? { padKind: this.padKind, padKinds: this._kinds(), gyro: this.padMotion === true } : {}), text: this.canType, voice: !this.voiceWhy, voiceWhy: this.voiceWhy }); // off: the page offers Turn on (pair.sync)
   }
 
   // Whether the helper types text (an older one doesn't; nor does Linux on Wayland): the phone sends
@@ -272,7 +323,7 @@ class PhoneRemote {
   }
 
   release() {
-    if (this.padProc) this.padProc.stdin.write(PAD_ZERO);
+    if (this.padProc) this._padZero(this.padProc);
     if (!this.held) return;
     this.held = false;
     if (this.atHome()) this.helper.send('releaseAll');
@@ -289,6 +340,7 @@ class PhoneRemote {
         on: this.padOn,
         supported: this.padSupported,
         live: !!this.padProc,
+        used: !!this.padProc && !!this.padUsed,
         busy: this.padBusy,
         message: this.padSupported ? this.padMessage : (this.padMessage || this.padNote),
         name: this.pad ? (this.pad.kinds && this.padKind === 'ds4' ? 'DualShock 4' : this.pad.name) : '',
@@ -299,4 +351,4 @@ class PhoneRemote {
   }
 }
 
-module.exports = { PhoneRemote, padBytes };
+module.exports = { PhoneRemote, padBytes, motionBytes, padTouched, PAD_USING_MS };

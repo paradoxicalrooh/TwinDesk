@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Traditional Chinese for Taiwan, Hong Kong and Macao. App pages use assets/i18n/zh-TW.json. -->
+<resources>
+    <string name="sc_adb_short">無線偵錯</string>
+    <string name="sc_adb_long">開啟無線偵錯</string>
+    <string name="sc_screen_short">Mac 螢幕</string>
+    <string name="sc_screen_long">顯示 Mac 的螢幕</string>
+    <string name="input_service">TwinDesk：電腦的滑鼠與鍵盤</string>
+    <string name="input_service_desc">無法使用無線偵錯時（例如透過藍牙連線），允許已在 TwinDesk 配對的電腦使用滑鼠與鍵盤，在這支手機上點按、捲動及輸入。TwinDesk 只會在共用游標期間執行該電腦傳來的操作，不會讀取你的螢幕內容。唯一的例外，且僅在你開啟後：為了從電腦解鎖這支手機，它會找出鎖定畫面或應用程式鎖的 PIN 鍵盤，並在那裡輸入你的螢幕鎖定。</string>
+    <string name="label_screen">Mac 螢幕</string>
+    <string name="label_remote">遙控器</string>
+    <string name="label_deck">Deck</string>
+    <string name="label_send">傳送到電腦</string>
+    <string name="label_copy">複製到電腦</string>
+    <string name="label_open">在電腦上開啟</string>
+    <string name="label_files_tile">TwinDesk 檔案</string>
+    <string name="label_clip_tile">傳送剪貼簿</string>
+    <string name="label_power_tile">TwinDesk</string>
+    <string name="widget_perf">電腦效能</string>
+    <string name="widget_perf_desc">你的電腦有多忙碌</string>
+    <string name="widget_media">正在播放</string>
+    <string name="widget_media_desc">電腦上正在播放的內容</string>
+    <string name="widget_send">傳送到電腦</string>
+    <string name="widget_send_desc">將檔案、剪貼簿或照片傳送到電腦</string>
+    <string name="widget_actions">快速動作</string>
+    <string name="widget_actions_desc">一鍵鎖定、響鈴、調整音量等</string>
+    <string name="widget_unlock">解鎖</string>
+    <string name="widget_unlock_desc">用指紋解鎖你的電腦</string>
+</resources>

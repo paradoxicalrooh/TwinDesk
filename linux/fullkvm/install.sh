@@ -4,6 +4,7 @@
 # through pkexec by the Full KVM tab (fullkvm/manager.js); the person approves it once.
 #
 #   install.sh install <simple|system> <runtime> <app> [<config dir>]
+#   install.sh update <runtime> <app> <linux package.json SHA-256>
 #   install.sh mode <simple|system> [<config dir>]
 #   install.sh remove
 #   install.sh sync [<config dir>]     NixOS only (see below)
@@ -16,7 +17,8 @@
 # screen's auth (gdm-password, lightdm, sddm); the last one removed takes both out again.
 #
 #   runtime     the Electron binary that runs service.js as Node (ELECTRON_RUN_AS_NODE=1), or the
-#               AppImage (copied to /usr/local/lib/twindesk: the one in Downloads may move)
+#               AppImage (unpacked once into /usr/local/lib/twindesk/runtime: the one in Downloads may
+#               move, and unpacking it at every start filled /run; copied whole where it can't be)
 #   app         the folder with linux/fullkvm/service.js, or @APPDIR (inside the AppImage)
 #   config dir  System-wide: the person's TwinDesk settings folder (~/.config/MacShare), whose
 #               certificate, device id and pairings the machine node takes (the same device to
@@ -43,6 +45,17 @@ grep -q '"declarative": *true' "$CONF_DIR/fullkvm.json" 2>/dev/null && declared=
 if [ "$declared" = 1 ] || [ -e /etc/NIXOS ]; then
   [ "$declared" = 1 ] && [ "${1:-}" = sync ] || die "Full KVM is set in the NixOS configuration (programs.twindesk.fullKvm and fullKvmMode), not here"
 fi
+
+# SELinux (Fedora): a program systemd starts stays in init_t, which may not open /dev/uinput nor reserve
+# V8's code memory, unless its file is labelled as a program (bin_t): then it runs as any other
+# service (unconfined_service_t). semanage keeps the label over a relabel, where it's installed.
+selinux_label() {
+  command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled || return 0
+  if command -v semanage >/dev/null 2>&1; then
+    semanage fcontext -a -t bin_t "$1" >/dev/null 2>&1 || semanage fcontext -m -t bin_t "$1" >/dev/null 2>&1 || true
+  fi
+  chcon -t bin_t "$1" 2>/dev/null || true
+}
 
 mode_ok() { case "$1" in simple|system) ;; *) die "mode is simple or system" ;; esac; }
 
@@ -122,38 +135,144 @@ reload_service() {
   systemctl kill -s HUP twindesk-fullkvm.service 2>/dev/null || systemctl restart twindesk-fullkvm.service
 }
 
+# Keep the previous executable and unit until the new service has opened its socket.
+# The staging directory is on the same filesystem as runtime, so the swaps are renames.
+service=twindesk-fullkvm.service
+rollback=0
+finish_update() {
+  if [ "$rollback" = 1 ]; then
+    echo "fullkvm: update failed, restoring the previous service" >&2
+    systemctl stop "$service" || true
+    if [ -d "$stage/previous" ]; then
+      rm -rf "${LIB:?}/runtime"
+      mv "$stage/previous" "$LIB/runtime"
+    elif [ "$replacing" = 1 ]; then
+      rm -rf "${LIB:?}/runtime"
+    fi
+    cp -p "$stage/old-unit" "$UNIT"
+    cp -p "$stage/old-boot" "$LIB/fullkvm-boot.js"
+    systemctl daemon-reload
+    if [ "$running" = 1 ]; then systemctl restart "$service"; fi
+  fi
+  rm -rf "${stage:?}"
+}
+
+begin_update() {
+  [ -f "$UNIT" ] && [ -f "$CONF_DIR/fullkvm.json" ] || die "not installed"
+  [ -f "$LIB/fullkvm-boot.js" ] || die "missing Full KVM launcher"
+  stage=$(mktemp -d "$LIB/.update.XXXXXXXX")
+  trap finish_update EXIT
+  trap 'exit 1' HUP INT TERM
+  cp -p "$UNIT" "$stage/old-unit"
+  cp -p "$LIB/fullkvm-boot.js" "$stage/old-boot"
+  replacing=0
+}
+
+activate_update() {
+  running=0
+  systemctl is-active --quiet "$service" && running=1
+  systemctl stop "$service"
+  rollback=1
+  if [ -d "$stage/runtime" ]; then
+    if [ -d "$LIB/runtime" ]; then mv "$LIB/runtime" "$stage/previous"; fi
+    replacing=1
+    mv "$stage/runtime" "$LIB/runtime"
+  fi
+  cp "$stage/fullkvm-boot.js" "$LIB/fullkvm-boot.js"
+  cp "$stage/unit" "$UNIT"
+  selinux_label "$runtime"
+  systemctl daemon-reload
+  systemctl restart "$service"
+  # Type=simple can report success before Electron even loads service.js.
+  tries=0
+  until [ -S /run/twindesk/kvm.sock ] && systemctl is-active --quiet "$service"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 50 ] || die "the updated service did not start"
+    sleep 0.2
+  done
+  rollback=0
+  rm -f "$LIB/TwinDesk-FullKVM.AppImage"
+  echo "updated"
+}
+
 case "${1:-}" in
-  install)
-    mode=${2:-}; runtime=${3:-}; app=${4:-}; cfg=${5:-}
-    mode_ok "$mode"
+  install|update)
+    if [ "$1" = update ]; then
+      # Serialize concurrent requests from different desktop sessions.
+      exec 9<"$LIB"
+      flock -n 9 || die "another service update is in progress"
+      runtime=${2:-}; app=${3:-}
+      begin_update
+      unit_file="$stage/unit"
+    else
+      mode=${2:-}; runtime=${3:-}; app=${4:-}; cfg=${5:-}
+      mode_ok "$mode"
+      mkdir -p "$LIB"
+      stage=$LIB
+      unit_file=$UNIT
+    fi
     [ -x "$runtime" ] || die "no runtime $runtime"
-    mkdir -p "$LIB"
     extra=""
-    case "$runtime" in
-      *.AppImage|*.appimage)
-        cp -f "$runtime" "$LIB/TwinDesk-FullKVM.AppImage"
-        chmod 755 "$LIB/TwinDesk-FullKVM.AppImage"
+    # An AppImage: the app says so with @APPDIR (its APPIMAGE), as AppImage managers may drop the
+    # file's .AppImage (#510); the name alone for an older app.
+    appimage=""
+    case "$runtime" in *.AppImage|*.appimage) appimage=1 ;; esac
+    if [ "$app" = @APPDIR ]; then appimage=1; fi
+    if [ -n "$appimage" ]; then
+      cp -f "$runtime" "$stage/TwinDesk-FullKVM.AppImage"
+      chmod 755 "$stage/TwinDesk-FullKVM.AppImage"
+      rm -rf "$stage/squashfs-root"
+      if (cd "$stage" && ./TwinDesk-FullKVM.AppImage --appimage-extract >/dev/null 2>&1) &&
+         [ -x "$stage/squashfs-root/twindesk" ] && [ -f "$stage/squashfs-root/resources/app/linux/fullkvm/service.js" ]; then
+        if [ "$1" = install ]; then
+          systemctl stop "$service" >/dev/null 2>&1 || true
+          rm -rf "$LIB/runtime"
+        fi
+        mv "$stage/squashfs-root" "$stage/runtime"
+        chown -R 0:0 "$stage/runtime" 2>/dev/null || true
+        chmod -R u+rwX,go+rX,go-w "$stage/runtime"
+        rm -f "$stage/TwinDesk-FullKVM.AppImage"
+        runtime="$LIB/runtime/twindesk"
+        app="$LIB/runtime/resources/app"
+      else
+        [ "$1" = install ] || die "could not unpack the Full KVM AppImage"
+        rm -rf "$LIB/squashfs-root"
         runtime="$LIB/TwinDesk-FullKVM.AppImage"
         extra="Environment=APPIMAGE_EXTRACT_AND_RUN=1"
-        app=@APPDIR ;;
-    esac
+        app=@APPDIR
+      fi
+    fi
     if [ "$app" = @APPDIR ]; then
       root='process.env.APPDIR + "/resources/app"'
     else
-      [ -f "$app/linux/fullkvm/service.js" ] || die "no service.js in $app"
+      source_app=$app
+      if [ -n "$appimage" ]; then source_app="$stage/runtime/resources/app"; fi
+      [ -f "$source_app/linux/fullkvm/service.js" ] || die "no service.js in $app"
+      if [ "$1" = update ]; then
+        manifest=$(sha256sum < "$source_app/linux/package.json")
+        [ "${manifest%% *}" = "${4:-}" ] || die "the package changed, reopen TwinDesk before updating"
+        bin="$source_app/linux-helper/bin/macshare-linuxhelper"
+        [ -x "$bin-multi" ] || [ -x "$bin" ] || die "missing Full KVM helper"
+      fi
       root=$(printf '%s' "$app" | sed 's/["\\]/\\&/g')
       root="\"$root\""
     fi
-    cat > "$LIB/fullkvm-boot.js" <<EOF
+    cat > "$stage/fullkvm-boot.js" <<EOF
 // Written by install.sh: starts the Full KVM service from the TwinDesk app.
 require(${root} + '/linux/fullkvm/service.js').main();
 EOF
-    write_conf "$mode"
-    if [ "$mode" = system ]; then copy_state "$cfg"; fi
-    cat > "$UNIT" <<EOF
+    if [ "$1" = install ]; then
+      selinux_label "$runtime"
+      write_conf "$mode"
+      if [ "$mode" = system ]; then copy_state "$cfg"; fi
+    fi
+    cat > "$unit_file" <<EOF
 [Unit]
 Description=TwinDesk Full KVM: the mesh's mouse and keyboard on the lock and login screens
 After=systemd-logind.service
+# A runtime that can't start (203/EXEC) isn't tried forever: 10 tries a minute, then it stays failed.
+StartLimitIntervalSec=60
+StartLimitBurst=10
 
 [Service]
 Type=simple
@@ -166,10 +285,14 @@ RestartSec=2
 [Install]
 WantedBy=graphical.target
 EOF
-    systemctl daemon-reload
-    systemctl enable twindesk-fullkvm.service >/dev/null 2>&1
-    systemctl restart twindesk-fullkvm.service
-    echo "installed ($mode)"
+    if [ "$1" = update ]; then
+      activate_update
+    else
+      systemctl daemon-reload
+      systemctl enable "$service" >/dev/null 2>&1
+      systemctl restart "$service"
+      echo "installed ($mode)"
+    fi
     ;;
   mode)
     mode=${2:-}; cfg=${3:-}
@@ -229,6 +352,7 @@ EOF
     pam_off
     systemctl disable --now twindesk-fullkvm.service >/dev/null 2>&1 || true
     rm -f "$UNIT" "$LIB/fullkvm-boot.js" "$LIB/TwinDesk-FullKVM.AppImage" "$CONF_DIR/fullkvm.json"
+    rm -rf "${LIB:?}/runtime" "$LIB/squashfs-root"
     rmdir "$LIB" "$CONF_DIR" 2>/dev/null || true
     systemctl daemon-reload
     rm -rf "${MACHINE:?}"
@@ -236,5 +360,5 @@ EOF
     rm -rf /run/twindesk
     echo removed
     ;;
-  *) die "install | mode | sync | remove" ;;
+  *) die "install | update | mode | sync | remove" ;;
 esac

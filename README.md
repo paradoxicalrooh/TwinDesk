@@ -2,36 +2,47 @@
   <img src=".github/assets/icon.png" width="112" alt="TwinDesk icon">
 </p>
 
-<h1 align="center"><a href="https://twin-desk.vercel.app">TwinDesk</a></h1>
+<h1 align="center"><a href="https://twindesk.org">TwinDesk</a></h1>
 
 <p align="center">
   <b>Your Mac, PC, Linux box, Android phone and iPhone, working as one desk.</b><br>
   One mouse and keyboard for every computer. Screens, files, clipboard, notifications, cameras, calls and texts, shared.<br>
+  A <a href="#plugins"><b>plugin store</b></a> with Notchie at your screen's edge, AI agents, a command palette, phone games on your keyboard, automations and themes.<br>
   Free and open source. No account, no cloud, and on iPhone not even an app to install.<br>
   <sub>An open-source alternative to Microsoft Phone Link, KDE Connect, Intel Unison and Synergy, in one app.</sub>
 </p>
 
 <p align="center">
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4.apk"><img src=".github/assets/buttons/get-android.png" width="210" alt="Get it for Android"></a>
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-TV-3.3.4.apk"><img src=".github/assets/buttons/get-androidtv.png" width="210" alt="Get it for Android TV"></a>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json"><img src=".github/assets/buttons/get-altstore.png" width="210" alt="Add to AltStore"></a>
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-Setup-3.3.4.exe"><img src=".github/assets/buttons/get-windows.png" width="210" alt="Download for Windows"></a>
+  <a href="https://www.twindesk.org/download/#android"><img src=".github/assets/buttons/get-android.png" width="210" alt="Get it for Android"></a>
+  <a href="https://www.twindesk.org/download/#tv"><img src=".github/assets/buttons/get-androidtv.png" width="210" alt="Get it for Android TV"></a>
+  <a href="https://www.twindesk.org/download/#ios"><img src=".github/assets/buttons/get-iphone.png" width="210" alt="Download for iPhone and iPad"></a>
+  <a href="https://www.twindesk.org/download/#windows"><img src=".github/assets/buttons/get-windows.png" width="210" alt="Download for Windows"></a>
   <br>
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-arm64.dmg"><img src=".github/assets/buttons/get-dmg.png" width="210" alt="Download for macOS (Apple silicon)"></a>
-  <a href="#homebrew"><img src=".github/assets/buttons/get-brew.png" width="210" alt="Install with Homebrew"></a>
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-x86_64.AppImage"><img src=".github/assets/buttons/get-linux.png" width="210" alt="Download for Linux (AppImage)"></a>
+  <a href="https://www.twindesk.org/download/#mac"><img src=".github/assets/buttons/get-dmg.png" width="210" alt="Download for macOS (Apple silicon)"></a>
+  <a href="https://www.twindesk.org/download/#mac"><img src=".github/assets/buttons/get-brew.png" width="210" alt="Install with Homebrew"></a>
+  <a href="https://www.twindesk.org/download/#linux"><img src=".github/assets/buttons/get-linux.png" width="210" alt="Download for Linux (AppImage)"></a>
+  <br>
+  <a href="https://www.twindesk.org/download/#pro-windows"><img src=".github/assets/buttons/get-windows-pro.png" width="210" alt="Download TwinDesk Pro for Windows"></a>
+  <a href="https://www.twindesk.org/download/#pro-linux"><img src=".github/assets/buttons/get-linux-pro.png" width="210" alt="Download TwinDesk Pro for Linux (AppImage)"></a>
+  <br>
+  <a href="https://www.twindesk.org/guides/"><img src=".github/assets/buttons/get-guides.png" width="640" alt="Install and setup guides, every step with pictures"></a>
+  <br>
+  <a href="#altstore"><img src=".github/assets/buttons/get-altstore.png" width="210" alt="Add to AltStore"></a>
 </p>
 
 <p align="center">
+  <sub><b>TwinDesk Pro is free too.</b> It also works on the lock screen, the login screen and admin prompts: <a href="#download-pro"><b>all Pro downloads</b></a></sub><br>
   <sub>Intel Macs, Windows on ARM, .deb, Arch, NixOS and everything else: <a href="#download"><b>all downloads</b></a> · iPhone without an app: <a href="#twindesk-web"><b>TwinDesk Web</b></a></sub>
 </p>
 
 <p align="center">
-  <img src=".github/assets/v30-hero-desks.jpg" alt="TwinDesk 3.0 on a MacBook, a Windows PC, in a web browser at twindesk.local, on an Android phone and on an iPhone, all connected" width="100%">
+  <img src=".github/assets/v35-hero-desks.jpg" alt="TwinDesk on a computer, an iPad, an Android phone and an iPhone, all connected" width="100%">
 </p>
 
 <p align="center">
-  <a href="#whats-new"><b>What's new in 3.2</b></a> ·
+  <a href="#features"><b>What you can do</b></a> ·
+  <a href="#flick"><b>Flick</b></a> ·
+  <a href="#plugins"><b>Plugins</b></a> ·
   <a href="#iphone"><b>iPhone and iPad</b></a> ·
   <a href="#computers"><b>Computers</b></a> ·
   <a href="#android"><b>Android</b></a> ·
@@ -41,7 +52,7 @@
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="docs/guide/README.md"><b>User guide</b></a> ·
   <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="https://twin-desk.vercel.app"><b>Website</b></a>
+  <a href="https://twindesk.org"><b>Website</b></a>
 </p>
 
 <p align="center">
@@ -74,6 +85,11 @@ another device and **ReZume** brings the tab, the video or the document you were
 It's one app on every computer, so a Mac and a PC pair exactly like two Macs. Phones are full peers,
 not notification mirrors. And an iPhone, an iPad or any device with a browser joins by typing
 **`twindesk.local`**.
+
+**And it's yours to shape.** The [plugin store](#plugins) adds whole features: AI agents that use your phone as far as
+you allow, a command palette that finds anything, eight animations for your pointer's crossing, phone games on your
+keyboard, automations, LocalSend and themes. Arrange Home, the sidebar and the pages your way, or
+[build a plugin of your own](plugins/README.md#build-your-own).
 
 **Looking for a Phone Link alternative?** TwinDesk does what Microsoft Phone Link does (texts, calls,
 notifications, photos and your phone's screen and apps on the computer), and it also works on a Mac
@@ -111,6 +127,65 @@ A native Rust input lane over UDP, a parallel file engine, hardware video. [How]
 
 ---
 
+<a name="features"></a>
+
+# What you can do
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="#flick"><img src=".github/assets/v36-flick.gif" alt="A photo flicked from a phone onto a computer"></a><br>
+<b><a href="#flick">🪄 Flick</a></b><br>
+Throw photos and files off one screen and onto the next.
+</td>
+<td width="50%" valign="top">
+<a href="#computers"><img src=".github/assets/v35-computers.jpg" alt="TwinDesk’s pages on a Windows PC"></a><br>
+<b><a href="#computers">💻 Computer to computer</a></b><br>
+One mouse and keyboard, one clipboard, each other’s files, screens and apps.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#iphone"><img src=".github/assets/v36-iphone.jpg" alt="An iPhone’s Home, Calls and Messages on a PC"></a><br>
+<b><a href="#iphone">📱 iPhone and iPad</a></b><br>
+Calls, messages and notifications on your computer, and its screen on the iPhone.
+</td>
+<td width="50%" valign="top">
+<a href="#android"><img src=".github/assets/v35-android-connected.jpg" alt="A connected Pixel and the Android app"></a><br>
+<b><a href="#android">🤖 Android</a></b><br>
+A full peer: calls, texts, photos, apps in windows, camera and remote.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#twindesk-web"><img src=".github/assets/v36-web.jpg" alt="TwinDesk Web in a browser"></a><br>
+<b><a href="#twindesk-web">🌐 TwinDesk Web</a></b><br>
+Any device with a browser joins, with nothing to install.
+</td>
+<td width="50%" valign="top">
+<a href="#phone-unlock"><img src=".github/assets/v36-unlock.jpg" alt="Unlocking a phone with Windows Hello"></a><br>
+<b><a href="#phone-unlock">🔓 Unlock your phone</a></b><br>
+Open your Android phone with Touch ID or Windows Hello.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#plugins"><img src=".github/assets/v36-plugins.jpg" alt="Shared notepad and Shared canvas on a phone"></a><br>
+<b><a href="#plugins">🧩 Plugins</a></b><br>
+Notchie, AI agents, automations and themes, on the computer and the phone.
+</td>
+<td width="50%" valign="top">
+<a href="#airplay"><img src=".github/assets/v35-airplay.jpg" alt="The AirPlay page"></a><br>
+<b><a href="#airplay">📺 AirPlay receiver</a></b><br>
+Mirror an iPhone, iPad or Mac to a Windows PC or Linux box.
+</td>
+</tr>
+</table>
+
+**Also:** [every device at once](#mesh) · [ReZume](#rezume) · [make it yours](#yours) · [how it compares](#compare)
+
+---
+
 <a name="download"></a>
 
 # ⬇️ Download
@@ -121,8 +196,8 @@ A native Rust input lane over UDP, a parallel file engine, hardware video. [How]
 
 **🍎 macOS**<br><sub>13 Ventura or later</sub>
 
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-arm64.dmg"><img src="https://img.shields.io/badge/Apple_Silicon-.dmg-000000?style=for-the-badge" alt="macOS, Apple Silicon"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-x64_Intel.dmg"><img src="https://img.shields.io/badge/Intel-.dmg-555555?style=for-the-badge" alt="macOS, Intel"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-arm64.dmg"><img src="https://img.shields.io/badge/Apple_Silicon-.dmg-000000?style=for-the-badge" alt="macOS, Apple Silicon"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-x64_Intel.dmg"><img src="https://img.shields.io/badge/Intel-.dmg-555555?style=for-the-badge" alt="macOS, Intel"></a><br>
 <a href="#homebrew"><img src="https://img.shields.io/badge/Homebrew-cask-fbb040?style=for-the-badge" alt="macOS, Homebrew"></a>
 
 </td>
@@ -130,30 +205,30 @@ A native Rust input lane over UDP, a parallel file engine, hardware video. [How]
 
 **🪟 Windows**<br><sub>10 and 11</sub>
 
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-Setup-3.3.4.exe"><img src="https://img.shields.io/badge/x64-Installer-0078d4?style=for-the-badge" alt="Windows, x64"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-Setup-3.3.4-arm64.exe"><img src="https://img.shields.io/badge/ARM64-Installer-005a9e?style=for-the-badge" alt="Windows on ARM"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-Portable-3.3.4.exe"><img src="https://img.shields.io/badge/Portable-.exe-3a6ea5?style=for-the-badge" alt="Windows, Portable"></a><br>
-<sub>Portable runs without installing (<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-Portable-3.3.4-arm64.exe">ARM64</a>). <a href="#full-kvm">Professional (free)</a>: <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-FullKVM-Setup-3.3.4.exe">x64</a> · <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-FullKVM-Setup-3.3.4-arm64.exe">ARM64</a></sub>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-Setup-3.6.4.exe"><img src="https://img.shields.io/badge/x64-Installer-0078d4?style=for-the-badge" alt="Windows, x64"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-Setup-3.6.4-arm64.exe"><img src="https://img.shields.io/badge/ARM64-Installer-005a9e?style=for-the-badge" alt="Windows on ARM"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-Portable-3.6.4.exe"><img src="https://img.shields.io/badge/Portable-.exe-3a6ea5?style=for-the-badge" alt="Windows, Portable"></a><br>
+<sub>Portable runs without installing (<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-Portable-3.6.4-arm64.exe">ARM64</a>).<br><a href="#download-pro"><b>TwinDesk Pro (free)</b></a> is below</sub>
 
 </td>
 <td width="20%" align="center" valign="top">
 
 **🐧 Linux**<br><sub>X11 and Wayland, x86_64 and ARM</sub>
 
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-amd64.deb"><img src="https://img.shields.io/badge/Debian_·_Ubuntu-.deb-d70a53?style=for-the-badge" alt="Linux, .deb"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-amd64.deb"><img src="https://img.shields.io/badge/Debian_·_Ubuntu-.deb-d70a53?style=for-the-badge" alt="Linux, .deb"></a><br>
 <a href="#apt"><img src="https://img.shields.io/badge/Debian_·_Ubuntu-APT-a80030?style=for-the-badge" alt="Linux, APT repository"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-x86_64.AppImage"><img src="https://img.shields.io/badge/Any_distro-AppImage-f0a30a?style=for-the-badge" alt="Linux, AppImage"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/twindesk-bin-3.3.4-1-x86_64.pkg.tar.zst"><img src="https://img.shields.io/badge/Arch-pkg.tar.zst-1793d1?style=for-the-badge" alt="Linux, Arch package"></a><br>
-<sub>ARM: <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-arm64.deb">.deb</a>, <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-arm64.AppImage">AppImage</a><br>NixOS: <code>nix run github:InukaAsith/TwinDesk</code> (<a href="#nixos--nix-flakes">more</a>)<br><a href="#full-kvm">Professional (free)</a>: <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-FullKVM-3.3.4-amd64.deb">.deb</a> · <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-FullKVM-3.3.4-x86_64.AppImage">AppImage</a></sub>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-x86_64.AppImage"><img src="https://img.shields.io/badge/Any_distro-AppImage-f0a30a?style=for-the-badge" alt="Linux, AppImage"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/twindesk-bin-3.6.4-1-x86_64.pkg.tar.zst"><img src="https://img.shields.io/badge/Arch-pkg.tar.zst-1793d1?style=for-the-badge" alt="Linux, Arch package"></a><br>
+<sub>ARM: <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-arm64.deb">.deb</a>, <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-arm64.AppImage">AppImage</a><br>NixOS: <code>nix run github:InukaAsith/TwinDesk</code> (<a href="#nixos--nix-flakes">more</a>)<br><a href="#download-pro"><b>TwinDesk Pro (free)</b></a> is below</sub>
 
 </td>
 <td width="20%" align="center" valign="top">
 
 **🤖 Android**<br><sub>10 or later, phones, tablets and TVs</sub>
 
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4.apk"><img src="https://img.shields.io/badge/Phone_app-.apk-3ddc84?style=for-the-badge" alt="Android app"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-3.3.4-full.apk"><img src="https://img.shields.io/badge/Full_app-.apk-1b8a4c?style=for-the-badge" alt="Android full app"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk-TV-3.3.4.apk"><img src="https://img.shields.io/badge/Android_TV-.apk-0f5132?style=for-the-badge" alt="Android TV app"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4.apk"><img src="https://img.shields.io/badge/Phone_app-.apk-3ddc84?style=for-the-badge" alt="Android app"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-3.6.4-full.apk"><img src="https://img.shields.io/badge/Full_app-.apk-1b8a4c?style=for-the-badge" alt="Android full app"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-TV-3.6.4.apk"><img src="https://img.shields.io/badge/Android_TV-.apk-0f5132?style=for-the-badge" alt="Android TV app"></a><br>
 <sub>The full app adds notifications, texts and Accessibility; the computer can install it for you</sub>
 
 </td>
@@ -163,11 +238,43 @@ A native Rust input lane over UDP, a parallel file engine, hardware video. [How]
 
 <a href="#twindesk-web"><img src="https://img.shields.io/badge/No_app-twindesk.local-5e5ce6?style=for-the-badge" alt="TwinDesk Web, no app"></a><br>
 <a href="#altstore"><img src="https://img.shields.io/badge/AltStore-source-1c8bd6?style=for-the-badge" alt="AltStore source"></a><br>
-<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk.ipa"><img src="https://img.shields.io/badge/Sideload-.ipa-555555?style=for-the-badge" alt="iPhone IPA"></a>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk.ipa"><img src="https://img.shields.io/badge/Sideload-.ipa-555555?style=for-the-badge" alt="iPhone IPA"></a>
 
 </td>
 </tr>
 </table>
+
+<a name="download-pro"></a>
+
+## 🔐 TwinDesk Pro (free)
+
+Everything in TwinDesk, plus a system service, so your mouse and keyboard keep working at the **lock
+screen**, the **login screen**, **admin (UAC) prompts** and **Ctrl+Alt+Del**. It also unlocks the computer
+with your **phone's fingerprint or Face ID**. Free and open source like the rest, for Windows and Linux.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+
+**🪟 Pro for Windows**<br><sub>10 and 11</sub>
+
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-Setup-3.6.4.exe"><img src="https://img.shields.io/badge/Pro_x64-Installer-0078d4?style=for-the-badge" alt="TwinDesk Pro, Windows x64"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-Setup-3.6.4-arm64.exe"><img src="https://img.shields.io/badge/Pro_ARM64-Installer-005a9e?style=for-the-badge" alt="TwinDesk Pro, Windows on ARM"></a>
+
+</td>
+<td width="50%" align="center" valign="top">
+
+**🐧 Pro for Linux**<br><sub>X11 and Wayland</sub>
+
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-3.6.4-amd64.deb"><img src="https://img.shields.io/badge/Pro_x64-.deb-d70a53?style=for-the-badge" alt="TwinDesk Pro, Linux .deb x64"></a> <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-3.6.4-x86_64.AppImage"><img src="https://img.shields.io/badge/Pro_x64-AppImage-f0a30a?style=for-the-badge" alt="TwinDesk Pro, Linux AppImage x64"></a><br>
+<a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-3.6.4-arm64.deb"><img src="https://img.shields.io/badge/Pro_ARM64-.deb-a80030?style=for-the-badge" alt="TwinDesk Pro, Linux .deb ARM64"></a> <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk-FullKVM-3.6.4-arm64.AppImage"><img src="https://img.shields.io/badge/Pro_ARM64-AppImage-b87708?style=for-the-badge" alt="TwinDesk Pro, Linux AppImage ARM64"></a>
+
+</td>
+</tr>
+</table>
+
+<p align="center"><sub>Already have TwinDesk? Install Pro over it: your pairings and settings stay. Then turn it on under <b>Login &amp; UAC</b> (<b>Login &amp; admin</b> on Linux).<br>
+The files are named <code>FullKVM</code>; the app calls it TwinDesk Professional. <a href="#full-kvm">Compare the editions</a>.</sub></p>
 
 <a name="homebrew"></a>
 
@@ -251,192 +358,241 @@ The IPA is unsigned: AltStore, SideStore or another signing tool signs it with y
 ---
 
 <a name="whats-new"></a>
+<a name="flick"></a>
 
-# ✨ New in 3.3
-
-<p align="center">
-  <img src=".github/assets/v33-hero.jpg" alt="TwinDesk 3.3: Mesh mode, reimagined. A reworked File Shelf, TwinDesk TV and more. The Share screen map, the File Shelf and TwinDesk TV" width="100%">
-</p>
-
-**Multi-device, reimagined.** Every screen goes where you drag it, a shortcut jumps the pointer to
-any monitor, a manager computer looks after the others, and your phone unlocks them.
+# 🪄 Flick: throw a file to the next screen
 
 <p align="center">
-  <img src=".github/assets/v33-share.jpg" alt="Share screen in Multi-device: this Mac's screen shared to a Linux computer, with an Android tablet on the same map" width="100%">
+  <img src=".github/assets/v36-flick.gif" alt="A photo pulled off the phone's edge flies onto the computer's screen, three more go with Send, and one comes back from the computer" width="100%">
 </p>
 
-<table>
-<tr>
-<td width="33%" valign="top">
+Pull a photo or a file off the edge of one screen, and watch it come in on the other. It works between
+computers, phones and [TwinDesk Web](#twindesk-web), and from phone to phone.
 
-**🖥 [Share screen map](#mesh)**<br>
-This computer's screens on one side, every device's own monitors on the other. Drag a screen onto
-the monitor it should fill, or add up to ten virtual displays and send each somewhere else.
+- **On the phone,** the Flick page is like your own Photos and Files. Pull a file sideways or hold it to take it, tap to open it, and press Select to choose several.
+- **A shelf and a Send button:** what you choose waits at the bottom. Drag it all off together, or press Send and it flies off by itself.
+- **On the computer,** drag a file over the screen's edge, and it goes on under the pointer on the next screen.
+- **Your choice:** turn off the animation, or flicking to a device. More animations are in the [plugin store](#plugins).
 
-</td>
-<td width="33%" valign="top">
-
-**⌨️ [Jump to a monitor](#mouse)**<br>
-Give any device a shortcut of 2 to 4 keys. Pressing it puts the pointer straight on that screen,
-even while you're driving another computer.
-
-</td>
-<td width="33%" valign="top">
-
-**🛡 [Mesh managers](#mesh)**<br>
-One computer locks, sleeps, restarts or shuts down the others, each only after it accepts on its
-own screen. The phone can do it too, behind your fingerprint.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**🔓 [Unlock with your phone](#full-kvm)**<br>
-Fingerprint, Face ID or Touch ID unlocks a TwinDesk Pro computer's lock and login screens. A Mac
-with Touch ID or a PC with Windows Hello can unlock other computers too.
-
-</td>
-<td valign="top">
-
-**🗂 [File Shelf](#files)**<br>
-A place for files on their way somewhere: drop or paste them in, drag them out, or shake a file
-while dragging it and a shelf opens under the pointer.
-
-</td>
-<td valign="top">
-
-**🎛 [A better Deck](#remote)**<br>
-Ready-made Media, Development, Gaming and Streaming pages, a look you set yourself, and a desk
-dashboard with coding agents, build status and a volume mixer.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**📤 More ways to share**<br>
-Send with TwinDesk from Finder, Explorer or any file manager, the **phone's internet** for this
-computer, an **iPhone over USB**, and **TwinDesk TV** on Android TV.
-
-</td>
-<td valign="top">
-
-**🎮 Controller sharing**<br>
-Share this computer's controllers with other computers, several at once. Games there see an Xbox
-360 or DualShock 4 controller.
-
-</td>
-<td valign="top">
-
-**🖼 Photo backup**<br>
-Pick the phone's albums and they're copied into a folder on the computer, new photos following
-whenever the phone connects.
-
-</td>
-</tr>
-</table>
-
-<p align="center">
-  <img src=".github/assets/v33-mgr.jpg" alt="Mesh manager: a Linux computer that accepted this Mac as its manager, with Lock, Sleep, Restart and Shut down" width="100%">
-</p>
-
-<p align="center">
-  <img src=".github/assets/v33-shelf.jpg" alt="The File Shelf holding five files, with Share to send them to a device" width="300">
-</p>
-
-Also new: **Activity** on every device, every feature **per device** in Multi-device (sound,
-camera, clipboard, notifications and files with each device at once), **Who shares what** across
-the mesh, a laptop's **battery** on every Overview, **Linux on ARM**, and **Android Settings** in
-sections. Everything, with credits, is in the [changelog](CHANGELOG.md). 3.2 brought the
-[Deck, TwinDesk Drive and the monitor map](https://github.com/InukaAsith/TwinDesk/releases/tag/v3.2.1).
-
-<a name="iphone-headline"></a>
-
-# 📱 Now on iPhone, iPad and any browser
-
-<p align="center">
-  <img src=".github/assets/v30-banner.jpg" alt="TwinDesk 3.0: now on iPhone, iPad and any browser. The Mac's Photos page showing an iPhone's photos, the Android app and the iPhone app" width="100%">
-</p>
-
-<table>
-<tr>
-<td width="33%" valign="top">
-
-**🌐 [TwinDesk Web](#twindesk-web)**<br>
-Type `twindesk.local` in Safari, pair once, done. Screens, files, clipboard, notifications and a
-remote, with nothing to install.
-
-</td>
-<td width="33%" valign="top">
-
-**📱 [iPhone and iPad app](#iphone-app)**<br>
-Every page of the Android app, native on iOS, with Liquid Glass. Pairs over Wi-Fi, USB or
-Bluetooth. Add it to AltStore or SideStore.
-
-</td>
-<td width="33%" valign="top">
-
-**🤝 [Phone to phone](#phone-to-phone)**<br>
-Android to Android, iPhone to iPhone, Android to iPhone: clipboard, files, photos, notifications
-and screens between phones.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**🪟 Glass look**<br>
-A new default style on every computer, with your accent's glow behind the window.
-
-</td>
-<td valign="top">
-
-**📺 [AirPlay on Windows and Linux](#airplay)**<br>
-Mirror an iPhone, iPad or Mac to a PC, with sound.
-
-</td>
-<td valign="top">
-
-**🌍 Five languages, every app**<br>
-English, 简体中文, Русский, Türkçe and Português (Brasil), on computers, phones and the web.
-
-</td>
-</tr>
-</table>
-
-Also new: **Tailscale** when devices aren't on the same network, **mouse and keyboard over
-Bluetooth** for a steadier pointer on slow Wi-Fi, **the phone keyboard as a real USB keyboard**, **pens** (an Apple
-Pencil, a stylus or a drawing tablet) with pressure and tilt in screen viewers, **4K** screens,
-**idle links that let laptops and phones sleep**, and a round of security hardening. The full list is
-in the [3.0.0 release notes](https://github.com/InukaAsith/TwinDesk/releases/tag/v3.0.0).
+[How Flick works](docs/flick.md)
 
 ---
 
+<a name="yours"></a>
+
+# 🎨 Yours to arrange
+
+<p align="center">
+  <img src=".github/assets/v35-look.jpg" alt="Aether, TwinDesk's look, in dark and light" width="100%">
+</p>
+
+- **Home** on computers, Android and iPhone: cards you add, move and resize, each showing the settings you pick.
+- **The sidebar and pages, your way:** reorder and group them, and make pages of your own. Each kind of device can have its own arrangement.
+- **Themes:** Aether, Simple, or one from the store, in light and dark, with your accent colour. Making your own needs no code.
+- **Only what you use:** one window has a switch for every feature. What's off doesn't run.
+- **[Eighteen languages](TRANSLATIONS.md),** Arabic, Persian and Hebrew right to left.
+
+What changed in each version is in the [changelog](CHANGELOG.md).
+
+---
+
+<a name="plugins"></a>
+
+# 🧩 Plugins
+
+Plugins add whole features to TwinDesk: pages, tools, windows, animations and themes.
+
+<table>
+<tr>
+<td colspan="2" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/notchie"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/notchie/overview.png" alt="Notchie's music, windows, devices and calendar pages"></a><br>
+<b>🐱 <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/notchie">Notchie</a></b><br>
+A notch for all your devices, a dynamic island that does things: music with lyrics, a dock for windows and desktops, phone control, notifications, batteries, a file shelf, your day, notes and Gemini. Notchie dances to the music, or stays off.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/ai-agents"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/ai-agents/agents.png" alt="The AI agents page with Claude Code and Cursor added"></a><br>
+<b>🤖 <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/ai-agents">AI agents</a></b><br>
+Claude, Cursor, Codex and other agents can look up a message, find a contact, save a photo or send a file for you. Every permission is Off, Ask or Allow, a window shows the exact text or file before it goes, and Stop is always there. What an agent reads goes to its provider.
+</td>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/command-palette"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/command-palette/home.png" alt="The command palette, listing contacts, notifications and devices"></a><br>
+<b>⌘ <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/command-palette">Command palette</a></b><br>
+One shortcut finds and runs anything: actions, devices, contacts, phone apps, notifications, settings and pages. It forgives typos, learns what you use, and lets you message someone or change a setting without opening TwinDesk.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/crossing-animations"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/crossing-animations/styles.png" alt="Eight styles: Tide, Aurora, Petals, Constellation, Confetti, Sound bars, Frost and Fireflies"></a><br>
+<b>✨ <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/crossing-animations">Crossing animations</a></b><br>
+Eight new ways for your pointer to cross to another computer: Tide, Aurora, Petals, Constellation, Confetti, Sound bars, Frost and Fireflies. Multicolour or any two colours, in your size and speed.
+</td>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/key-mapping"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/key-mapping/editor.png" alt="Keys placed on a phone game's picture"></a><br>
+<b>🎮 <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/key-mapping">Key mapping</a></b><br>
+Phone games with your keyboard, mouse or controller. Drag a control onto the picture and press its key: movement stick, mouse aim, swipes, skill pads. Each game keeps its own layout. Some online games forbid it, so check their rules.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/automations"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/automations/automations.png" alt="A list of rules such as Lock when I walk away"></a><br>
+<b>⚡ <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/automations">Automations</a></b><br>
+When this happens, do that. Lock when you walk away, mute for a call, copy sign-in codes: twelve come ready-made, and your own can start from calls, messages, files, battery, Wi-Fi, a time or a shortcut.
+</td>
+<td width="50%" valign="top">
+<a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/localsend"><img src="https://raw.githubusercontent.com/InukaAsith/twindesk-plugins/main/media/localsend/send.png" alt="Sending a text to a computer nearby"></a><br>
+<b>📡 <a href="https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/localsend">LocalSend</a></b><br>
+Files, folders and text to and from any device with the free LocalSend app, right in TwinDesk, all on your own network. You are asked before anything is saved.
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src=".github/assets/v36-plugins.jpg" alt="Shared notepad and Shared canvas on a phone" width="100%">
+</p>
+
+**On your phone too:** a plugin on the computer can have a page in the Android and iPhone apps and in TwinDesk Web. **Shared
+notepad** and **Shared canvas** do: write or draw on the phone, and it's on your computers. General › Plugins on the phone chooses which show.
+
+**And more in the store:** the **[Pastels](https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/pastels)** theme in mint, peach and lavender, with accent colours of its own; **[TwinDesk CLI](https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/twindesk-cli)**, twenty-four commands for your terminal and scripts; and **[Ping](https://github.com/InukaAsith/twindesk-plugins/tree/main/plugins/ping)**, how fast your computers answer.
+
+Add what you want in **General › Plugins & Modules › Open › Browse** (Mac, Windows and Linux). Each one shows
+what it may use before you install it. Every plugin is open source and read before it's listed.
+
+<p align="center">
+  <a href="https://github.com/InukaAsith/twindesk-plugins"><img src=".github/assets/buttons/get-plugins.png" width="520" alt="Open the plugin store: twindesk-plugins"></a><br>
+  <a href="plugins/README.md"><b>See them with pictures</b></a> · <a href="plugins/README.md#build-your-own"><b>Build your own</b></a>
+</p>
+
+---
+
+<a name="iphone-headline"></a>
 <a name="iphone"></a>
 
-# 📱 iPhone and iPad: two ways in
+# 📱 iPhone and iPad
 
-| | 🌐 **TwinDesk Web** | 📱 **The app** |
+<p align="center">
+  <img src=".github/assets/v35-banner.jpg" alt="TwinDesk on a computer, an iPad and two iPhones" width="100%">
+</p>
+
+Three ways to connect one, together or on their own:
+
+| | What you get | Install |
 |---|---|---|
-| **Install** | Nothing. Safari, then *Add to Home Screen* if you like | AltStore, SideStore or any signing tool, with your Apple ID |
-| **Best for** | Trying TwinDesk in ten seconds, a borrowed iPad, any laptop or tablet | Everyday use: background link, USB, Bluetooth, Share Screen |
-| **Connects over** | Same Wi-Fi | Wi-Fi, USB cable (to a Mac), Bluetooth |
-| **The computer's screen** | ✅ mirror or extend, touch, Apple Pencil | ✅ mirror or extend, touch, Apple Pencil |
-| **Files, clipboard, notifications, remote, camera, microphone** | ✅ | ✅ |
-| **The iPhone's own screen on the computer** | through AirPlay | ✅ Share Screen, or AirPlay |
-| **Photos on the computer, Shortcuts, Back Tap, Lock Screen media** | Shortcuts | ✅ |
+| **[Over Bluetooth](#iphone-bluetooth)** | Its calls, messages, notifications, music and battery on the computer | Nothing: pair it once |
+| **[The app](#iphone-app)** | Everything: screen, files, photos, clipboard, camera, sound and remote | [AltStore or SideStore](#altstore) |
+| **[TwinDesk Web](#twindesk-web)** | The computer's screen, files, clipboard and remote, in Safari | Nothing: open `twindesk.local` |
+
+<a name="iphone-bluetooth"></a>
+
+## 📞 Calls, messages and notifications
+
+<p align="center">
+  <img src=".github/assets/v36-iphone.jpg" alt="An iPhone's Home, Calls and Messages pages on a Windows PC" width="100%">
+</p>
+
+Your iPhone rings, and you answer on the computer. A text comes, and you reply from the keyboard. It works over Bluetooth, even
+while the TwinDesk app isn't open.
+
+<details>
+<summary><b>What works, and how to turn it on</b> <sub>calls, texts, music, battery</sub></summary>
+
+- **Notifications, incoming calls, what plays and the battery** on Mac, Windows and Linux.
+- **Calls and Messages pages** on Windows and Linux: answer or decline, see past calls and contacts, and read and answer its texts, which the iPhone sends itself.
+- **To turn it on:** Connection has a guide that pairs the iPhone, with a QR code or from the Bluetooth settings. It's off until you do.
+- **What it may share** is asked on the iPhone, with switches beside the computer in Settings › Bluetooth.
+- **With the app too,** both are one tile on the computer. Connect full adds files, photos and its screen.
+
+</details>
+
+<a name="iphone-app"></a>
+
+## 📱 The app
+
+<p align="center">
+  <img src=".github/assets/v35-iphone.jpg" alt="The iPhone app: Home, Media, Remote, Clipboard and Share screen" width="100%">
+</p>
+
+A native app for iPhone and iPad. Use the computer's screen from the sofa, or as a second display on an iPad with the Apple Pencil. Your
+photos, files and clipboard are on both.
+
+<details>
+<summary><b>Everything in the app</b> <sub>screens, files, camera, remote, Shortcuts</sub></summary>
+
+**Screens**
+
+- **The computer's screen on the iPhone or iPad,** mirrored or as a second display, with touch, a touchpad mode and the Apple Pencil as a pen, with pressure, tilt and eraser.
+- **Share Screen:** the whole iPhone screen in a window on the computer.
+
+**Files and photos**
+
+- **Files both ways,** *Send to Computer* in the share sheet, and the computer's folder in Files.
+- **[Flick](#flick)** photos and files onto the computer.
+- **Photos on the computer:** the iPhone's photos and videos, newest first.
+
+**Sound, camera and remote**
+
+- The computer's sound on the iPhone, and the iPhone's camera and microphone on the computer.
+- **Remote:** touchpad, keyboard, gamepad and voice typing. **Media:** the computer's Now Playing on the Lock Screen.
+
+**The rest**
+
+- **Clipboard** both ways, and the computer's notifications.
+- **Shortcuts and Back Tap:** send the clipboard or files, show the computer's screen, lock it, play or pause.
+- **Wi-Fi, USB cable or Bluetooth.** Off screen the session moves onto Bluetooth, and back to Wi-Fi when you open TwinDesk.
+- **A tab bar on iPhone** (Liquid Glass on iOS 26), **a sidebar on iPad** with two columns, drag and drop and keyboard shortcuts.
+
+<p align="center">
+  <img src=".github/assets/v35-ipad.jpg" alt="The iPad app: Home in dark and light, and Receive screen" width="100%">
+  <br><br><img src=".github/assets/v35-iphone-light-dark.jpg" alt="The iPhone app’s Remote and Notifications in light and dark" width="100%">
+</p>
+
+</details>
+
+<a name="altstore"></a>
+
+### Install the app
+
+TwinDesk isn't on the App Store yet (that's what [sponsoring](SPONSOR.md) pays for), so you install
+the IPA with your own Apple ID:
+
+<p>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json"><img src=".github/assets/buttons/get-altstore.png" width="240" alt="Add to AltStore"></a><br>
+  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json"><img src="https://img.shields.io/badge/Add_to-SideStore-8e5cf6?style=for-the-badge&logo=apple&logoColor=white" alt="Add to SideStore"></a>
+  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk.ipa"><img src="https://img.shields.io/badge/Download-.ipa-555555?style=for-the-badge" alt="Download the IPA"></a>
+</p>
+
+<details>
+<summary><b>Step by step</b> <sub>AltStore, SideStore, or let the computer install it</sub></summary>
+
+1. Install [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) on the iPhone.
+2. Tap **Add to AltStore** (or SideStore) above on the iPhone, or add this source by hand:<br>
+   `https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json`
+3. Install TwinDesk from the source. It updates from there when a new version is out.
+
+With a free Apple ID, apps installed this way have to be refreshed every 7 days; AltStore and
+SideStore do it for you in the background. Needs iOS or iPadOS 16 or later.
+
+**Or let the computer do it** (opt in): the **TwinDesk iPhone** page on Mac, Windows or
+Linux signs the app with your own free Apple ID, installs it over the cable or Wi-Fi and refreshes it
+before it expires. Updates install the same way.
+
+</details>
 
 <a name="twindesk-web"></a>
 
 ## 🌐 TwinDesk Web: no app needed
 
 <p align="center">
-  <img src=".github/assets/v30-web-iphone.jpg" alt="Step 1: the TwinDesk Web page on the Mac with a pairing code and QR code. Then on an iPhone: the pairing page at twindesk.local, the connected Overview, Files and the touchpad" width="100%">
+  <img src=".github/assets/v36-web.jpg" alt="TwinDesk Web in a browser: Home with the computer, its volume, music, clipboard and notifications, and Flick" width="100%">
 </p>
 
-Every TwinDesk computer can serve the iPhone app's little sibling straight to a browser. It works
-on an iPhone, an iPad, a Chromebook, a friend's laptop, anything with a modern browser.
+Turn on **TwinDesk Web** on the computer, type **`twindesk.local`** in any browser on the same Wi-Fi, and enter the code once. It works on
+an iPhone, an iPad, a Chromebook or a friend's laptop.
+
+<details>
+<summary><b>Connect it, step by step</b> <sub>four steps, once</sub></summary>
 
 1. **On the computer,** open TwinDesk › **TwinDesk Web** and switch it on. A pairing code and a QR
    code appear. (Mac, Windows and Linux, in one-to-one and Multi-device mode.)
@@ -448,8 +604,14 @@ on an iPhone, an iPad, a Chromebook, a friend's laptop, anything with a modern b
    connects by itself, and the computer's notifications arrive as real alerts through Web Push, sent
    by your own computer with no server in between.
 
-What you get in the browser:
+</details>
 
+<details>
+<summary><b>Everything in the browser</b> <sub>Home, screens, files, remote, camera</sub></summary>
+
+- **Home:** the computer with its battery, quick actions and volume, your shortcuts, what plays, the clipboard and
+  notifications, on cards you arrange.
+- **Flick, the Deck, the computer's apps** in windows of their own, **plugins' pages**, Activity, Search and voice typing.
 - **Receive screen:** the computer's screen, mirrored or as an extra display, with touch, a
   touchpad mode, keyboard, sound and the **Apple Pencil as a pen** on an iPad.
 - **Files** both ways, and **Drop**: a chat-like place for notes, links and photos.
@@ -459,62 +621,23 @@ What you get in the browser:
 - **Send screen** through the computer's AirPlay receiver, and **Shortcuts** actions.
 - Several computers on the network? The pairing page lists them all to pick from.
 
-<a name="iphone-app"></a>
+</details>
 
-## 📱 The TwinDesk app for iPhone and iPad
+<details>
+<summary><b>TwinDesk Web or the app?</b> <sub>side by side</sub></summary>
 
-<p align="center">
-  <img src=".github/assets/v30-iphone.jpg" alt="The iPhone app: Overview, Receive screen, Share screen, Media and Remote" width="100%">
-</p>
+| | 🌐 **TwinDesk Web** | 📱 **The app** |
+|---|---|---|
+| **Install** | Nothing. Safari, then *Add to Home Screen* if you like | AltStore, SideStore or any signing tool, with your Apple ID |
+| **Best for** | Trying TwinDesk in ten seconds, a borrowed iPad, any laptop or tablet | Everyday use: background link, USB, Bluetooth, Share Screen |
+| **Connects over** | Same Wi-Fi | Wi-Fi, USB cable (to a Mac), Bluetooth |
+| **The computer's screen** | ✅ mirror or extend, touch, Apple Pencil | ✅ mirror or extend, touch, Apple Pencil |
+| **Files, clipboard, notifications, remote, camera, microphone** | ✅ | ✅ |
+| **Deck, the computer's apps, plugins' pages** | ✅ | ✅ |
+| **The iPhone's own screen on the computer** | through AirPlay | ✅ Share Screen, or AirPlay |
+| **Photos on the computer, Shortcuts, Back Tap, Lock Screen media** | Shortcuts | ✅ |
 
-A native SwiftUI app with every page of the Android app. On the computer, an iPhone is a phone like
-any other.
-
-- **The computer's screen on the iPhone or iPad,** mirrored or as a second display, with touch, a
-  touchpad mode and the **Apple Pencil as a pen**, pressure, tilt and eraser included.
-- **Share Screen:** the whole iPhone screen in a window on the computer, every app, like presenting
-  in a video call.
-- **Files both ways,** *Send to Computer* in the share sheet, and the computer's folder in Files.
-- **Photos on the computer:** its Photos page shows the iPhone's photos and videos, newest first.
-- **Clipboard** both ways, the computer's **notifications**, its **sound** on the iPhone, the
-  iPhone's **camera** and **microphone** on the computer.
-- **Remote** (touchpad and keyboard, gamepad, voice typing) and **Media** with the computer's
-  Now Playing on the Lock Screen.
-- **Wi-Fi, USB cable or Bluetooth.** Off screen the session moves onto Bluetooth, and back to Wi-Fi
-  when you open TwinDesk.
-- **Shortcuts and Back Tap:** send the clipboard, send files, show the computer's screen, lock it,
-  play or pause.
-- **iPhone gets a tab bar** (Liquid Glass on iOS 26), **iPad gets a sidebar** with two columns, drag
-  and drop and keyboard shortcuts.
-
-<p align="center">
-  <img src=".github/assets/v30-accent.jpg" alt="The iPhone app's Overview in light and dark with different accent colours" width="100%">
-</p>
-
-<a name="altstore"></a>
-
-### Install it
-
-TwinDesk isn't on the App Store yet (that's what [sponsoring](SPONSOR.md) pays for), so you install
-the IPA with your own Apple ID:
-
-<p>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=altstore://source?url=https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json"><img src=".github/assets/buttons/get-altstore.png" width="240" alt="Add to AltStore"></a><br>
-  <a href="https://intradeus.github.io/http-protocol-redirector?r=sidestore://source?url=https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json"><img src="https://img.shields.io/badge/Add_to-SideStore-8e5cf6?style=for-the-badge&logo=apple&logoColor=white" alt="Add to SideStore"></a>
-  <a href="https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4/TwinDesk.ipa"><img src="https://img.shields.io/badge/Download-.ipa-555555?style=for-the-badge" alt="Download the IPA"></a>
-</p>
-
-1. Install [AltStore](https://altstore.io) or [SideStore](https://sidestore.io) on the iPhone.
-2. Tap **Add to AltStore** (or SideStore) above on the iPhone, or add this source by hand:<br>
-   `https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/altstore.json`
-3. Install TwinDesk from the source. It updates from there when a new version is out.
-
-With a free Apple ID, apps installed this way have to be refreshed every 7 days; AltStore and
-SideStore do it for you in the background. Needs iOS or iPadOS 16 or later.
-
-**Or let the computer do it** (new in 3.2, opt in): the **TwinDesk iPhone** page on Mac, Windows or
-Linux signs the app with your own free Apple ID, installs it over the cable or Wi-Fi and refreshes it
-before it expires. Updates install the same way.
+</details>
 
 ---
 
@@ -524,7 +647,7 @@ before it expires. Updates install the same way.
 # 💻 Computer to computer
 
 <p align="center">
-  <img src=".github/assets/v25-computers.jpg" alt="The Clipboard, File Sharing, Receive screen and Share screen pages on the Mac, connected to a Windows PC" width="100%">
+  <img src=".github/assets/v35-computers.jpg" alt="The Clipboard, File Sharing, Receive screen and Share screen pages on a Windows PC, connected to a MacBook Air" width="100%">
 </p>
 
 A Mac and a Windows PC. Two Macs. A gaming PC and a Linux laptop. Pair any two computers and they
@@ -542,16 +665,21 @@ Trackpad gestures (Spaces swipes, pinch to zoom, show desktop) carry over. Each 
 trackpad takes its pointer back, shake the mouse to find the pointer, and a double-tap of the hotkey
 brings everything home.
 
+<details>
+<summary><b>More about the mouse and keyboard</b> <sub>the layout, Cursor lock, crossing with a key, touchpads</sub></summary>
+
 - **Where the other computer is:** drag the screens on the Mouse page to match your desk.
 - **Cursor lock** keeps the pointer on the computer it's on: **Scroll Lock** (F14 on a Mac), the
   Mouse page, or the tray and menu bar.
-- **Hold a key to cross** (new in 3.2): pick Command, Control, Alt or Shift and the pointer leaves
+- **Hold a key to cross**: pick Command, Control, Alt or Shift and the pointer leaves
   the screen only while it's held, so it never slips over by accident.
-- **Emergency return** (new in 3.2): <kbd>Control+Alt+Command+Esc</kbd> (or your own shortcut)
+- **Emergency return**: <kbd>Control+Alt+Command+Esc</kbd> (or your own shortcut)
   stops sharing at once and brings the mouse and keyboard home.
 - **Linux touchpads** drive the other device with taps, two-finger scrolling and pinch.
 - **Over Bluetooth on busy Wi-Fi** (off by default): the pointer and keys ride Bluetooth
   while screens, files and the clipboard stay on Wi-Fi.
+
+</details>
 
 <a name="move-windows"></a>
 
@@ -576,15 +704,20 @@ your own.
 Extend your Mac onto a PC or another Mac with a **real virtual display**, or mirror it. Or bring the
 other computer's screen into a window and control it from there.
 
+<details>
+<summary><b>Quality, pens and sizes</b> <sub>4K, frame rates, Apple Pencil, Linux</sub></summary>
+
 - **Low-latency H.264 or H.265,** hardware encoding with a fallback, up to **4K**.
 - **Fastest, Smooth or Steady** playback, a frame-rate cap, and optional frame generation.
-- **Pens** (new in 3.0): a stylus, a drawing tablet or an Apple Pencil over Sidecar draws on the other
+- **Pens**: a stylus, a drawing tablet or an Apple Pencil over Sidecar draws on the other
   computer with pressure, tilt and eraser. Real multitouch on Windows.
-- **Any size on Windows** (new in 3.2): Extend with a custom width and height, 320 to 7680.
+- **Any size on Windows**: Extend with a custom width and height, 320 to 7680.
 - **Linux:** Extend on GNOME and X11, and a guide for KDE Plasma on Wayland.
 
+</details>
+
 <p align="center">
-  <img src=".github/assets/mac-screen-window.jpg" alt="The MacBook Pro's extended screen in a window on the Studio Mac, with the Receive screen settings" width="100%">
+  <img src=".github/assets/v35-screen-window.jpg" alt="The Receive screen page in dark and light, with playback and toolbar choices as pictures" width="100%">
 </p>
 
 <a name="files"></a>
@@ -597,12 +730,22 @@ into the app in front. Send from the macOS Share menu or Explorer's *Send to*, o
 that shows up as a network drive on the other side. Big and small, files move on [fx2](#speed).
 Need a shell? `ssh twindesk` opens one on the other computer, no passwords needed.
 
+<details>
+<summary><b>More ways to move files</b> <sub>File Shelf, transfers, QR code</sub></summary>
+
+- **File Shelf:** shake a file while dragging it, and a shelf opens under the pointer to keep files on their way somewhere.
+- **Transfers go on:** a large file that was cut off continues from what had arrived. One list pauses, retries and reorders them.
+- **Share by QR code:** files, a folder or a text to any phone or computer on your network, without TwinDesk on it.
+
+</details>
+
 <a name="drive"></a>
 
-**TwinDesk Drive** (new in 3.2, in File Sharing) keeps **one folder the same on all your
+**TwinDesk Drive** (in File Sharing) keeps **one folder the same on all your
 computers**, with no cloud. Each keeps its own copy and works offline; they swap what changed when
 they connect. A file changed on two at once keeps both, and deleted files go to the Trash or
-Recycle Bin. [How it works](docs/drive.md).
+Recycle Bin. **Android, iPhone and iPad** keep it and shared folders in sync too, on their
+Files page; an iPhone does while TwinDesk is open. [How it works](docs/drive.md).
 
 ## 📋 Shared clipboard
 
@@ -612,7 +755,7 @@ Entries from password managers are skipped, and a Recent list keeps the last few
 History can also be kept across restarts, encrypted, for a day up to a year.
 
 <p align="center">
-  <img src=".github/assets/v30-features.jpg" alt="TwinDesk's feature pages: Sound sharing, Camera sharing, Second screen, Notification sync, ReZume and Phone drive" width="100%">
+  <img src=".github/assets/v35-features.jpg" alt="TwinDesk’s pages: Audio, Photos, Receive screen, Notifications, ReZume and File Sharing" width="100%">
 </p>
 
 ## 📷 Camera sharing
@@ -627,12 +770,17 @@ allow it, and a popup there says who is watching. The same works with a [phone's
 
 Hear one computer's sound on the other, and **use one computer's microphone on the other**, each
 way on its own switch. See one computer's notifications on the other as native notifications. Wake
-a sleeping computer with Wake-on-LAN.
+a sleeping computer with Wake-on-LAN. This computer's **game controllers** work on the others too, as an Xbox 360 or
+DualShock 4 controller.
 
 ## 🧭 Every page on a computer
 
+<details>
+<summary><b>See every page</b> <sub>what each one is for</sub></summary>
+
 | Page | What it's for |
 |---|---|
+| **Home** | Cards you arrange, for what is connected, away or not there yet |
 | **Overview** | The other computer at a glance: Ring, Lock, Sleep, Bluetooth, Do not disturb, volume, its clipboard and a drop zone |
 | **Connection** | Nearby devices, pairing by code or QR, Bluetooth and Wi-Fi Direct |
 | **Share screen / Receive screen** | Extend or mirror onto the other computer, or see and control its screen |
@@ -646,10 +794,13 @@ a sleeping computer with Wake-on-LAN.
 | **Deck** | The phone's grid of buttons and window space for this computer |
 | **TwinDesk iPhone** | Sign, install and refresh the iPhone app with your own Apple ID |
 | **Login & UAC** | Windows and Linux: the login screen, UAC and admin windows (TwinDesk Professional, free) |
-| **General** | Appearance (Glass or Simple, light or dark, accent), language, Modules, Arrange, Tailscale, permissions, the tour |
+| **Plugins** | The [plugin store](#plugins), what's installed, and updates |
+| **General** | Appearance (Aether, Simple or a theme, light or dark, accent), language, Plugins & Modules, Arrange, Tailscale, permissions, the tour |
 
-Every page but General, About, Connection and Overview can be switched off in **General › Modules**,
-and **search** (<kbd>⌘K</kbd>, <kbd>Ctrl+K</kbd>) finds any setting by what it does.
+Every page but General, About, Connection, Overview and Plugins can be switched off in **General › Plugins & Modules**,
+and **search** (<kbd>⌘K</kbd>, <kbd>Ctrl+K</kbd>) finds any setting by what it does, and runs TwinDesk's commands.
+
+</details>
 
 <a name="mesh"></a>
 
@@ -665,18 +816,24 @@ each talking straight to the others with no hub in between.
 - **One mouse, every screen.** Line your devices up on the map once, and the pointer goes from the PC to the Mac to the Linux laptop to the phone.
 - **One clipboard.** Copy on any of them, paste on any other. The newest copy wins.
 - **One notification pool.** Your phone buzzes, and every computer shows it.
-- **One map for every monitor** (new in 3.2): drag every device's monitors into place, and the
+
+<details>
+<summary><b>More in Mesh</b> <sub>one map, every screen, managers, shortcuts</sub></summary>
+
+- **One map for every monitor**: drag every device's monitors into place, and the
   pointer crosses only where they touch, even through an offline device to the next one.
 - **Pair once, join all.** A new device paired with one computer meets the rest by itself.
-- **Every screen, anywhere** (new in 3.3): drag any of this computer's screens onto any device's
+- **Every screen, anywhere**: drag any of this computer's screens onto any device's
   monitor, one screen to several devices or two to one monitor, with up to ten virtual displays.
-- **Jump with a shortcut** (new in 3.3): 2 to 4 keys put the pointer straight on any device.
-- **Every feature, per device** (new in 3.3): sound, microphone, camera, clipboard, notifications and
+- **Jump with a shortcut**: 2 to 4 keys put the pointer straight on any device.
+- **Every feature, per device**: sound, microphone, camera, clipboard, notifications and
   files with each device at once, by each pair's own choices, and **Who shares what** across the mesh.
-- **Mesh managers** (new in 3.3): one computer, or your phone, locks, sleeps, restarts or shuts
+- **Mesh managers**: one computer, or your phone, locks, sleeps, restarts or shuts
   down the others, each only once it has accepted on its own screen.
-- **Pages follow the device** (new in 3.3): pick a TV or a browser, and the pages it can't use stay
+- **Pages follow the device**: pick a TV or a browser, and the pages it can't use stay
   one click away under the computer that can.
+
+</details>
 
 <details>
 <summary><b>What's in Mesh, and how it differs</b></summary>
@@ -707,7 +864,7 @@ you have.
   admin** on Linux). It also has **Biometric unlock** (a phone's fingerprint or Face ID, Touch ID or
   Windows Hello unlocks and signs in; on Windows as the default sign-in option or picked from
   Sign-in options) and mesh managers. The Standard edition shows these pages but has none of it
-  inside. Its files are the `FullKVM` ones. [Details](docs/full-kvm.md).
+  inside. Its files are the `FullKVM` ones: **[download it](#download-pro)**. [Details](docs/full-kvm.md).
 - **TwinDesk Portable** (Windows) is one .exe that runs without installing. As administrator it also
   does the firewall, folder sharing and Wake on LAN; drivers, Login & UAC and the calls' sound need
   the installed app.
@@ -722,13 +879,16 @@ each on its own edition.
 # 📺 AirPlay receiver: mirror an iPhone to any computer
 
 <p align="center">
-  <img src=".github/assets/v30-airplay.jpg" alt="The AirPlay & SMB page on the Mac with the Screen Mirroring guide, and the iPhone app's AirPlay & SMB and Share screen pages" width="100%">
+  <img src=".github/assets/v35-airplay.jpg" alt="The AirPlay & SMB page with the Screen Mirroring guide, and the iPhone app’s Share screen page" width="100%">
 </p>
 
-AirPlay used to stop at Apple TVs and Macs. **With TwinDesk 3.0, a Windows PC and a Linux box are
+AirPlay used to stop at Apple TVs and Macs. **With TwinDesk, a Windows PC and a Linux box are
 AirPlay receivers too.** Open Control Center on an iPhone or iPad, tap **Screen Mirroring**, and your
 PC is in the list, right next to the Apple TV. Pick it, and the whole iPhone screen appears on the
 computer, **with its sound**. A Mac mirrors to it the same way.
+
+<details>
+<summary><b>More about AirPlay</b> <sub>what it mirrors, and a folder for the Files app</sub></summary>
 
 - **No app on the iPhone.** It's the AirPlay already built into iOS, iPadOS and macOS.
 - **Screen and sound,** for presenting, demos, a game on the big screen, or a video from any app.
@@ -740,6 +900,8 @@ computer, **with its sound**. A Mac mirrors to it the same way.
 **Plus SMB for the Files app.** The same page shares a folder on the computer that an iPhone or iPad
 adds in **Files › ⋯ › Connect to Server**, so the computer's files sit right next to iCloud Drive.
 
+</details>
+
 ---
 
 <a name="android"></a>
@@ -747,7 +909,7 @@ adds in **Files › ⋯ › Connect to Server**, so the computer's files sit rig
 # 🤖 Android: a full peer
 
 <p align="center">
-  <img src=".github/assets/v30-android-connected.jpg" alt="The Mac's page for a connected Pixel 9 Pro with Shortcuts, Quick actions, battery, signal and storage, next to the Android app's Overview and More pages" width="100%">
+  <img src=".github/assets/v35-android-connected.jpg" alt="The computer’s Home for a connected Pixel 9 with shortcuts and quick actions, next to the Android app’s Home and Remote" width="100%">
 </p>
 
 Most phone links stop at notifications and a file drop. In TwinDesk your Android phone or tablet is a
@@ -758,7 +920,7 @@ customizable **Shortcuts** (show its screen, send files, notifications, apps), *
 storage, the latest clipboard and its most-used apps.
 
 <p align="center">
-  <img src=".github/assets/v30-phone-pages.jpg" alt="The Mac's Phone apps, Photos, Mouse and Phone Files pages for a connected Pixel 9 Pro" width="100%">
+  <img src=".github/assets/v35-phone-pages.jpg" alt="The Phone apps, Photos, Mouse and Phone Files pages for a connected Pixel 9" width="100%">
 </p>
 
 ## 📞 Calls and messages
@@ -768,11 +930,38 @@ who's calling with **Answer** and **Decline**. With Bluetooth, the computer beco
 headset**, so you talk and listen right there. Read and reply to your texts, WhatsApp, Instagram and
 Telegram on **Messages**, pictures included, with the people's pictures, search, Delete and a
 choice of which chat apps show. A call can **pause what plays on the computer** and play it again
-when it ends (Calls › Sound).
+when it ends (Calls › Sound). Calls, and voice chats in apps and games, can also be **heard on the computer without
+Bluetooth**. Archive, mark as read or delete a conversation on the phone, or write to several people at once.
 
 <p align="center">
-  <img src=".github/assets/v25-phone.jpg" alt="The Mac's Calls, Phone apps, Mirroring and Remote pages for the connected phone" width="100%">
+  <img src=".github/assets/v35-phone.jpg" alt="The Calls, Messages, Mirroring and Phone apps pages for the connected phone" width="100%">
 </p>
+
+<a name="phone-unlock"></a>
+
+## 🔓 Unlock your phone from the computer
+
+<p align="center">
+  <img src=".github/assets/v36-unlock.jpg" alt="The phone's window on the computer: locked with an Unlock button, then asking for Windows Hello" width="100%">
+</p>
+
+Leave the phone where it is. A PC's **Windows Hello** or a Mac's **Touch ID** opens its lock screen, from its window or as the pointer reaches it.
+
+<details>
+<summary><b>Set it up, and how it stays safe</b> <sub>off by default</sub></summary>
+
+1. **On the computer:** Mirroring › Unlock › **Unlock with a fingerprint**.
+2. **On the phone:** General › Unlock › **Unlock with a computer's fingerprint**, then **Add** next to the computer.
+3. Type the PIN or password, or draw the pattern, and confirm on the computer. Both show the same code.
+
+- Your PIN stays on the phone, encrypted so that it opens only with the computer's fingerprint. It's never sent.
+- It also opens the app lock some makers add.
+- It needs the full Android app and its Accessibility service. After the phone restarts, unlock it by hand once.
+- On Linux, Unlock asks for the PIN.
+
+[How it works](docs/phone-unlock.md)
+
+</details>
 
 ## 📲 Phone apps in windows
 
@@ -788,7 +977,7 @@ Install .apk files on the phone straight from the computer.
 ## 🖼 Photos, phone files and Mount
 
 Browse the phone's **photos and videos** by **album**, open any of them big (or in another app with
-**Open with…**), save or remove one or many.
+**Open with…**), save or remove one or many. **Photo backup** copies the albums you choose into a folder on the computer, new photos following.
 **Phone Files** browses the phone's whole storage: save, upload, rename, delete, or just drop files
 on the page. **Shared folders work both ways.** On a Mac, **Mount** puts the phone in Finder like
 any drive.
@@ -804,30 +993,38 @@ snapshot, and the phone **as a microphone** for the computer.
 ## 🖱 Your mouse and keyboard on the phone
 
 Push the pointer past the screen edge and it **carries on onto the phone**. Type in any Android app
-with your real keyboard. New in 3.0: **the phone keyboard as a real USB keyboard**, so every symbol
+with your real keyboard. **The phone keyboard can be a real USB keyboard**, so every symbol
 and accent in the phone's own layout comes out right.
 
 <a name="remote"></a>
 
 ## 🎮 Remote, Deck and gamepad
 
+Your phone is a touchpad, a keyboard, a presenter and a game controller for the computer.
+
 <p align="center">
   <img src=".github/assets/v23-remote.jpg" alt="The phone's Remote: a touchpad with a row of keys, and the gamepad laid out like an Xbox controller" width="100%">
 </p>
 
+<details>
+<summary><b>Everything on the Remote</b> <sub>touchpad, air mouse, gamepads</sub></summary>
+
 - **Touchpad and keyboard** for the couch, with the keys a phone keyboard lacks. A three-finger tap
   is a middle click.
-- **Air mouse and Presentation** (new in 3.2): point the phone to move the pointer, or run slides
+- **Air mouse and Presentation**: point the phone to move the pointer, or run slides
   with a laser pointer. Android, iPhone and Web.
+- **On-screen gamepad:** play the computer's games on the phone, with your gamepad see-through over its screen. Android and iPhone.
 - **Gamepad,** laid out like an Xbox controller. Its buttons press the keys you choose, or turn on
   **Real gamepad** and the computer sees an actual controller (Windows and Linux).
 - **A Bluetooth gamepad for any computer**, the Mac included, with no TwinDesk and no driver there.
 
+</details>
+
 <a name="deck"></a>
 
-**🎛 Deck** (new in 3.2, on Android, iPhone and Web): a grid of buttons for the computer, in spaces
+**🎛 Deck** (on Android, iPhone and Web): a grid of buttons for the computer, in spaces
 and pages. Shortcuts, live sliders for sound and brightness, Bluetooth devices, the sound output,
-files and saved scripts opened like a double-click, and a full-screen mode with widgets. Its
+files and saved scripts opened like a double-click, a dashboard with coding agents and build status, and a full-screen mode with widgets. Its
 **window space** shows the computer's windows: tap apps, pick a layout and they're arranged, or save
 a set and arrange it again with one tap.
 
@@ -837,10 +1034,15 @@ Turn a tablet or phone into an **extra monitor**. **Extend** for more desktop sp
 to show what's on your screen. Use touch as the mouse, or switch on touchpad mode.
 
 <p align="center">
-  <img src=".github/assets/second-screen.jpg" alt="Share screen settings on the Mac, and the tablet showing the extended Mac desktop" width="100%">
+  <img src=".github/assets/v35-second-screen.jpg" alt="The Share screen page in dark and light: Mirror, Extend and quality" width="100%">
 </p>
 
 ## 📤 Files, clipboard, notifications, media and sound
+
+Copy on one and paste on the other, send a file from any share menu, and answer notifications from the computer.
+
+<details>
+<summary><b>See what goes each way</b> <sub>files, clipboard, notifications, media, sound, internet</sub></summary>
 
 - **Files.** *Send to computer* or *Copy to computer* from any Android app's share menu; from the
   computer, the Share menu, *Send to*, a drag across the screen edge or <kbd>⌃⌥C</kbd> / <kbd>Ctrl+Alt+C</kbd>.
@@ -851,10 +1053,16 @@ to show what's on your screen. Use touch as the mouse, or switch on touchpad mod
 - **Media.** What's playing on the phone, with play, pause, skip and seek on the computer, and the
   computer's Now Playing on the phone.
 - **Sound.** The phone's sound on the computer, or the computer's on the phone.
-- **Which Mac display** (new in 3.2): pick the monitor an Android phone mirrors, from the Screen page
+- **Internet.** The phone's connection for this computer.
+- **Which Mac display**: pick the monitor an Android phone mirrors, from the Screen page
   or the viewer's toolbar.
 
+</details>
+
 ## 🧭 Every page for a phone
+
+<details>
+<summary><b>See every page</b> <sub>on the computer and on the phone</sub></summary>
 
 | On the computer | On the phone |
 |---|---|
@@ -866,8 +1074,10 @@ to show what's on your screen. Use touch as the mouse, or switch on touchpad mod
 | **Audio, Camera, ReZume** | **General:** name, theme and accent, language, background, permissions |
 
 <p align="center">
-  <img src=".github/assets/v30-android.jpg" alt="The Android app: Overview, Screen, Files and More" width="100%">
+  <img src=".github/assets/v35-android.jpg" alt="The Android app: Home, Screen, Files and Activity" width="100%">
 </p>
+
+</details>
 
 <a name="phone-to-phone"></a>
 
@@ -884,7 +1094,7 @@ host, and a phone-to-phone session takes the computer's place while it lasts.
 # 🔁 ReZume: pick up right where you left off
 
 <p align="center">
-  <img src=".github/assets/v25-rezume.jpg" alt="The ReZume page on the Mac and on the phone, with a document and a video offered to continue" width="100%">
+  <img src=".github/assets/v35-rezume.jpg" alt="The ReZume page in dark and light: web pages, videos, documents and app windows" width="100%">
 </p>
 
 You were reading something on the PC. You sit down at the Mac. A button is already waiting in the
@@ -1040,11 +1250,11 @@ computers** (off until you want it), on the Connection page.
 # 🧭 Every TwinDesk app
 
 The same TwinDesk runs on Mac, Windows and Linux. The phone apps and TwinDesk Web connect to any of
-them. The iPhone and iPad app and TwinDesk Web came in 3.0.
+them.
 
 ✅ yes · ◐ partly · ✗ no · — doesn't apply
 
-<details open>
+<details>
 <summary><b>What each app can do</b></summary>
 
 | | Mac | Windows | Linux | Android | iPhone and iPad | TwinDesk Web |
@@ -1066,7 +1276,7 @@ them. The iPhone and iPad app and TwinDesk Web came in 3.0.
 | Bluetooth gamepad, no TwinDesk on the computer | — | — | — | ✅ | ✗ | ✗ |
 | **Screens and apps** | | | | | | |
 | Shows its screen on another device | ✅ | ✅ | ✅ | ✅ | ✅ | ◐ not in Safari on iPhone |
-| Extends onto another device | ✅ | ✅ | ◐ GNOME, X11 | — | — | — |
+| Extends onto another device | ✅ | ✅ | ◐ GNOME, Sway, X11 | — | — | — |
 | Sees and controls a computer's screen | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Apple Pencil as a pen on the computer | — | — | — | — | ✅ iPad | ✅ iPad |
 | Its apps in windows on another computer | ✅ | ✅ | ◐ Xorg | ✅ | ✗ | — |
@@ -1074,6 +1284,7 @@ them. The iPhone and iPad app and TwinDesk Web came in 3.0.
 | Clipboard, text and pictures | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Send files both ways | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Drag files across the screen edge | ✅ | ✅ | ◐ out of Linux on Xorg | ✅ | ✗ | ✗ |
+| TwinDesk Drive and synced folders | ✅ | ✅ | ✅ | ✅ Android 11+ | ✅ while open | ✗ |
 | Shared folder | ✅ | ✅ | ✅ | ✅ both ways | ◐ the computer's, in Files | ◐ the computer's |
 | Its photos and files on the computer | — | — | — | ✅ | ◐ photos, the app's files | ✗ |
 | Drop: messages and files, like a chat | — | — | — | ✗ | ✗ | ✅ |
@@ -1109,7 +1320,7 @@ November 2026. If something here is out of date or wrong, please
 
 ✅ yes · ◐ partly · ✗ no · — not confirmed
 
-<details open>
+<details>
 <summary><b>Computer to computer</b></summary>
 
 | | **TwinDesk** | Synergy 3 | Deskflow | ShareMouse | Mouse without Borders | Universal Control |
@@ -1139,7 +1350,7 @@ November 2026. If something here is out of date or wrong, please
 
 </details>
 
-<details open>
+<details>
 <summary><b>Phone to computer</b></summary>
 
 | | **TwinDesk** | Phone Link | KDE Connect | Apple Continuity | scrcpy | LocalSend |
@@ -1257,7 +1468,7 @@ portal, and the clipboard goes through wl-clipboard. A few things work a little 
   monitor" when the desktop asks which screen to share. On X11 it switches on a spare output of
   the graphics driver (not available on NVIDIA's driver). That needs a small helper, which the
   .deb installs; with the AppImage, Share screen › *TwinDesk virtual display* › Install puts it in
-  once, with your password.
+  once, with your password. On Sway it adds a screen sized to the phone.
 - **Apps and ReZume windows.** Opening this computer's apps on the other side needs an Xorg session.
 - **Virtual camera and gamepad.** TwinDesk Camera is a v4l2loopback device, and Real gamepad a
   uinput controller ("TwinDesk Gamepad"); each asks for your password once, the first time it's
@@ -1370,7 +1581,8 @@ Beside the session run the **tdv2** UDP lane for input (`shared/inputlane.js`, `
 cameras and sound. Each is negotiated in hello and welcome and falls back by itself.
 
 Ports: TCP **47800** (the session and files), UDP **47801** (discovery), and the input lane and fx2
-on ports the two sides agree on per session.
+on ports the two sides agree on per session. General › Advanced can change the TCP and UDP port, or send
+everything through the one TCP port ([how](docs/protocol.md#ports-of-your-own-922)). Both are off unless you set them.
 
 </details>
 
@@ -1438,8 +1650,8 @@ npm start                       # run from source
 npm run dist && npm run dmg     # build TwinDesk.app and TwinDesk-<version>-<arch>.dmg in mac/dist/
 ```
 
-The disk image is named after the app inside it: `TwinDesk-3.3.4-arm64.dmg` for Apple Silicon,
-`TwinDesk-3.3.4-x64.dmg` for Intel. Keep `arm64` and `x64` in the names on a release: the in-app
+The disk image is named after the app inside it: `TwinDesk-3.6.4-arm64.dmg` for Apple Silicon,
+`TwinDesk-3.6.4-x64.dmg` for Intel. Keep `arm64` and `x64` in the names on a release: the in-app
 updater picks the one for each Mac by them. `npm run dist:x64 && npm run dmg` (or `npm run
 dmg:intel`) builds the Intel app from an Apple Silicon Mac, cross-compiling the helpers and tdfast.
 
@@ -1538,6 +1750,11 @@ native lane, and the Arch package. Set the `ANDROID_KEYSTORE` secret to the key 
 signed with (`base64 -i ~/.android/debug.keystore`): the APKs then install over existing ones, and
 the Linux and Windows builds carry the full Android app.
 
+**Build Linux** with `full-kvm` and a release tag also builds the x86_64 Arch package
+(`twindesk-fullkvm-bin`) from the uploaded amd64 .deb. To build either Arch package again,
+run **Build AUR** with the same tag and edition. The package goes on the GitHub release,
+and the workflow artifact includes the PKGBUILD and .SRCINFO.
+
 **Build Windows** signs the installers through [SignPath](#code-signing): set the
 `SIGNPATH_API_TOKEN` secret to the SignPath CI user's API token and pick the signing policy
 (`test-signing`, `release-signing`, or `none` for unsigned) when running the workflow. Alternatively,
@@ -1577,6 +1794,9 @@ And everyone else who sent a pull request:
 - [@ghustanov](https://github.com/ghustanov): wireless debugging's auto-off ([#31](https://github.com/InukaAsith/TwinDesk/pull/31)) and the Mac helpers' Info.plist ([#30](https://github.com/InukaAsith/TwinDesk/pull/30))
 - [@Jay-Prajapati01](https://github.com/Jay-Prajapati01): signed Windows installers ([#13](https://github.com/InukaAsith/TwinDesk/pull/13))
 - [@OAK06](https://github.com/OAK06) ([#318](https://github.com/InukaAsith/TwinDesk/pull/318)), [@vullnetlimani](https://github.com/vullnetlimani) ([#334](https://github.com/InukaAsith/TwinDesk/pull/334)), [@DistroAgnostic](https://github.com/DistroAgnostic) ([#268](https://github.com/InukaAsith/TwinDesk/pull/268)), [@GlazeCookie](https://github.com/GlazeCookie) ([#95](https://github.com/InukaAsith/TwinDesk/pull/95)), [@iiiiiuri](https://github.com/iiiiiuri) ([#85](https://github.com/InukaAsith/TwinDesk/pull/85)), [@AmriteshKhare](https://github.com/AmriteshKhare) ([#76](https://github.com/InukaAsith/TwinDesk/pull/76)), [@jayden99236](https://github.com/jayden99236) ([#71](https://github.com/InukaAsith/TwinDesk/pull/71))
+- Languages: [@hasanmostafa0103](https://github.com/hasanmostafa0103) (Arabic) and [@amirwolf512k](https://github.com/amirwolf512k) (Persian); the rest are in [TRANSLATIONS.md](TRANSLATIONS.md)
+- Also: [@vv7r](https://github.com/vv7r), [@tirtadhi](https://github.com/tirtadhi), [@wwlWang](https://github.com/wwlWang), [@icariantk](https://github.com/icariantk), [@DavidGao520](https://github.com/DavidGao520), [@r1shabhsharma05](https://github.com/r1shabhsharma05), [@Alamgir-Office](https://github.com/Alamgir-Office), [@nullifyr](https://github.com/nullifyr), [@m2kyungmin](https://github.com/m2kyungmin), [@nxbeeeel](https://github.com/nxbeeeel), [@bercedev](https://github.com/bercedev), [@vaibhav011286](https://github.com/vaibhav011286) and [@qianeric-backup](https://github.com/qianeric-backup) ([what each did](CHANGELOG.md))
+- And: [@sandikodev](https://github.com/sandikodev), [@rudycelekli](https://github.com/rudycelekli), [@kaileyventures](https://github.com/kaileyventures), [@polang233](https://github.com/polang233), [@lbonini94](https://github.com/lbonini94), [@brzuchal](https://github.com/brzuchal), [@albanobattistella](https://github.com/albanobattistella), [@atharva9167j](https://github.com/atharva9167j), [@tirtadhi](https://github.com/tirtadhi) and [@Velesey](https://github.com/Velesey) ([what each did](CHANGELOG.md#340))
 
 And thanks to everyone who reports problems and shares ideas in the [issues](https://github.com/InukaAsith/TwinDesk/issues).
 

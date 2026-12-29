@@ -18,6 +18,7 @@ windows/vendor/adb/
 linux/vendor/adb/
 # Linux helper build output
 linux-helper/bin/
+linux/kde/kde-capture
 linux/dist/
 # editor settings
 .vscode/
@@ -36,3 +37,9 @@ mac-helper/lib/
 linux-helper/lib/
 windows/fullkvm/bin/
 linux/fullkvm/bin/
+
+# Drawn again by shared/icon/make-icon.py, only its sizes are kept
+shared/icon/flat/
+shared/icon/first/
+shared/icon/classic/
+__pycache__/

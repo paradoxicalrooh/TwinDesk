@@ -80,6 +80,12 @@ class LinkManager extends EventEmitter {
     for (const link of this.links.values()) if (!link.authed) link.poke();
   }
 
+  // Upgrade any idle session when discovery or welcome.lan sees a strictly higher-priority address.
+  checkBetterAddresses() {
+    if (!this.resolveAddress) return;
+    for (const [id, link] of this.links) if (link.authed) link.upgradeIfBetter(this.resolveAddress(id));
+  }
+
   get(id) {
     return this.links.get(id) || null;
   }
@@ -176,6 +182,10 @@ class LinkManager extends EventEmitter {
   bindServer(server) {
     this.server = server;
     server.on('client', (ctx) => this.inboundConnected(ctx.deviceId));
+    server.on('parted', (ctx) => {
+      const link = server.clients.get(ctx.deviceId) === ctx && this.links.get(ctx.deviceId);
+      if (link && !link.authed) link.disconnect(); // Disconnect on either side: ours stays away until Connect too
+    });
     server.on('closed', (ctx) => {
       if (ctx.authed && ctx.deviceId && !server.clients.has(ctx.deviceId)) this.inboundDisconnected(ctx.deviceId);
     });
@@ -188,7 +198,9 @@ class LinkManager extends EventEmitter {
     this.inbound.add(id);
     this.waitSince.delete(id);
     const link = this.links.get(id);
-    if (link) link.yieldSession(); // authenticated, or still dialling: it yields either way
+    if (!link) return;
+    link.stopped = null;
+    link.yieldSession(); // authenticated, or still dialling: it yields either way
   }
 
   // The inbound link of device id ended: we wait for it to come back, then dial ourselves.

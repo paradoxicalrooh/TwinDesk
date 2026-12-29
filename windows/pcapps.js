@@ -12,6 +12,7 @@ const path = require('path');
 const P = require('../shared/protocol.js');
 const { script } = require('./ps');
 const RemoteInput = require('./remote-input');
+const { offer } = require('../shared/apps-offer.js');
 const PcScreen = require('./pcscreen'); // fps()
 
 const T = P.T;
@@ -38,6 +39,38 @@ function exeOf(appId) {
   return /\.exe$/i.test(p) ? p.toLowerCase() : '';
 }
 
+// Explorer hosts unrelated folders and starts arbitrary desktop processes. Keep
+// a shell launch tied to one HWND, even if navigation changes its AppUserModelID.
+const FOLDER_IDS = new Set(['microsoft.windows.computer', 'microsoft.windows.explorer']);
+const explorer = w => /(?:^|[\\/])explorer\.exe$/i.test(w.exe);
+function matchesApp(w, id, exe, prev) {
+  if (prev?.folder) return w.wid === prev.folder.wid && w.pid === prev.folder.pid && explorer(w);
+  if (w.aumid?.toLowerCase() === id || (exe && String(w.exe).toLowerCase() === exe)) return true;
+  return prev && (prev.pids.has(w.pid) || prev.pids.has(w.ppid)) && !explorer(w);
+}
+
+function folderWindows(a, available, id, all) {
+  if (!a.folder) {
+    if (a.snapshotFailed) return [];
+    const fresh = available.filter(w => !w.popup && !w.owner && !a.before.has(w.wid) && explorer(w));
+    const exact = fresh.filter(w => w.aumid?.toLowerCase() === id);
+    if (fresh.length !== 1 && exact.length !== 1) return [];
+    const target = exact[0] || fresh[0];
+    a.folder = { wid: target.wid, pid: target.pid };
+  }
+  const root = available.find(w => w.wid === a.folder.wid && w.pid === a.folder.pid && !w.popup && explorer(w));
+  if (!root) return [];
+  // AppWindows reports GA_ROOTOWNER for dialogs and menus. For an ownerless
+  // menu, use the first Explorer window at its origin in EnumWindows order.
+  return available.filter(w => {
+    if (w.pid !== root.pid) return false;
+    if (w === root || w.owner === root.wid) return true;
+    if (!w.popup || w.owner) return false;
+    return all.find(m => !m.popup && m.pid === root.pid && w.x >= m.x && w.y >= m.y &&
+      w.x < m.x + m.w && w.y < m.y + m.h) === root;
+  });
+}
+
 class PcApps {
   // opts: link, helper, sender, settings (shared), inputAllowed(), onChange()
   constructor(opts) {
@@ -58,10 +91,11 @@ class PcApps {
     this.sentKey = '';
     this.message = '';
     this.input = new RemoteInput(opts);
+    this.offer = offer({ hidden: () => this.settings.pcApps.hidden, allowed: () => this.allowed, connected: () => this.link.status.state === 'connected', list: () => this._list() });
 
     const link = this.link;
-    link.on('welcome', () => { this.generation++; this.macAccepts = false; this.sentKey = ''; });
-    link.on('closed', () => { this.generation++; clearTimeout(this.timer); this.timer = null; this.macAccepts = false; this.launched.clear(); this.bringBack(); this._sync([]); });
+    link.on('welcome', () => { this.offer.reset(); this.generation++; this.macAccepts = false; this.sentKey = ''; });
+    link.on('closed', () => { this.offer.reset(); this.generation++; clearTimeout(this.timer); this.timer = null; this.macAccepts = false; this.launched.clear(); this.bringBack(); this._sync([]); });
     link.on(T.PAPP_POLICY, (m) => {
       this.macAccepts = m.accept === true;
       if (this.macAccepts && this.allowed) this._build().catch(() => {}); // icons ready before the Mac asks
@@ -116,7 +150,13 @@ class PcApps {
       if (this.launched.size) this._poll(true);
       else this._sync([]);
     }
+    this.offer.changed();
     this.onChange();
+  }
+
+  // This computer's apps for Apps › Apps it can open, the hidden ones too.
+  ownApps() {
+    return this._build();
   }
 
   // ReZume: the windows of an app that's open here (its exe), streamed to the other computer.
@@ -223,10 +263,11 @@ class PcApps {
   }
 
   async _list() {
+    this.offer.asked();
     const generation = this.generation;
     if (!this.allowed) return this.link.send({ t: T.PAPPS_RESULT, apps: [] });
     try {
-      const apps = await this._build();
+      const apps = this.offer.shown(await this._build());
       if (!this._current(generation)) return;
       this.message = '';
       this.link.send({ t: T.PAPPS_RESULT, apps });
@@ -250,21 +291,42 @@ class PcApps {
   }
 
   async _launchOne(id, generation) {
+    const hid = !this.offer.has(id); // hidden here: as if it weren't installed
     const reply = (ok, why) => this.link.send(why ? { t: T.PAPP_LAUNCHED, id, ok, why } : { t: T.PAPP_LAUNCHED, id, ok });
     if (!this.allowed) return reply(false, 'This computer doesn’t let you open its apps (its Apps tab)');
     const app = (await this._apps().catch(() => [])).find((a) => a.id === id);
     if (!this._current(generation)) return;
-    if (!app) return reply(false, 'No such app on this PC');
+    if (!app || hid) return reply(false, 'No such app on this PC');
     const open = this.windows.find((w) => w.id === id);
     if (open) {
       this._raise(open.wid);
       return reply(true);
     }
-    const now = await this.helper.request('windows').catch(() => ({ windows: [] }));
+    const [now, min] = await Promise.all([
+      this.helper.request('windows').catch(() => ({})),
+      this.helper.request('deckMinWins').catch(() => ({ windows: [] })),
+    ]);
     if (!this._current(generation)) return;
+    const prev = this.launched.get(id);
+    const lowId = id.toLowerCase();
+    const minWin = (min.windows || []).find(w => matchesApp(w, lowId, app.exe, prev));
+    if (minWin) {
+      const pids = new Set(prev ? prev.pids : []);
+      if (minWin.pid && !explorer(minWin)) pids.add(minWin.pid);
+      this.launched.set(id, {
+        folder: explorer(minWin) ? { wid: minWin.wid, pid: minWin.pid } : undefined,
+        id, exe: app.exe || String(minWin.exe || '').toLowerCase(), pids, since: Date.now(), had: true, lastSeen: Date.now(),
+        before: new Set((now.windows || []).map((w) => w.wid)), beforePids: new Set((now.windows || []).map((w) => w.pid)),
+      });
+      this._raise(minWin.wid);
+      this._poll(true);
+      return reply(true);
+    }
     this.launched.set(id, {
       id, exe: app.exe, pids: new Set(), since: Date.now(), had: false, lastSeen: 0,
-      before: new Set((now.windows || []).map((w) => w.wid)), beforePids: new Set((now.windows || []).map((w) => w.pid)),
+      snapshotFailed: !Array.isArray(now.windows),
+      before: new Set([...(now.windows || []), ...(min.windows || []).filter(explorer)].map(w => w.wid)),
+      beforePids: new Set((now.windows || []).map(w => w.pid)),
     });
     try {
       await new Promise((resolve, reject) => {
@@ -318,16 +380,20 @@ class PcApps {
     if (this.moved.size) require('../shared/movewin.js').list(this, all, taken, out, pops); // moved windows (Move windows)
     for (const a of this.launched.values()) {
       const id = a.id.toLowerCase();
-      const mine = all.filter((w) => !taken.has(w.wid) && !(a.skip && a.skip.has(w.wid)) && ((w.aumid && w.aumid.toLowerCase() === id)
-        || (a.exe && String(w.exe).toLowerCase() === a.exe) || a.pids.has(w.pid) || a.pids.has(w.ppid)));
-      let main = mine.filter((w) => !w.popup);
-      if (!main.length && !a.exe && now - a.since > 1500 && now - a.since < 20000) {
-        const fresh = all.find((w) => !w.popup && !a.before.has(w.wid) && !a.beforePids.has(w.pid) && !taken.has(w.wid));
-        if (fresh) { a.exe = String(fresh.exe).toLowerCase(); main = [fresh]; }
+      const available = all.filter(w => !taken.has(w.wid) && !a.skip?.has(w.wid));
+      let mine = available.filter(w => matchesApp(w, id, a.exe, a));
+      if (!a.folder && !FOLDER_IDS.has(id) && !a.exe && !mine.some(w => !w.popup)
+          && now - a.since > 1500 && now - a.since < 20000) {
+        const fresh = available.find(w => !w.popup && !a.before.has(w.wid) && !a.beforePids.has(w.pid));
+        if (fresh) { a.exe = String(fresh.exe).toLowerCase(); mine.push(fresh); }
       }
+      if (!a.rz && (a.folder || FOLDER_IDS.has(id) || explorer(a) || mine.some(w => !w.popup && explorer(w)))) {
+        mine = folderWindows(a, available, id, all);
+      }
+      const main = mine.filter(w => !w.popup);
       for (const w of main) {
         taken.add(w.wid);
-        a.pids.add(w.pid);
+        if (!explorer(w)) a.pids.add(w.pid);
         out.push({ wid: w.wid, id: a.id, title: w.title, w: w.w, h: w.h, scale: w.scale, ...workArea(w) });
       }
       // Pop-ups: over their owner if it's one of these windows; menus have no owner, so the window
@@ -402,6 +468,7 @@ class PcApps {
 
   // Quit: stop the window streams (the apps keep running on the PC).
   shutdown() {
+    this.offer.reset();
     this.stopped = true;
     this.generation++;
     this.syncGeneration++;
@@ -416,7 +483,7 @@ class PcApps {
   }
 
   view() {
-    return { allow: this.allowed, macAccepts: this.macAccepts, open: this.windows.length, streaming: this.streams.size, moved: this.moved.size, moveWindows: this.settings.pcApps.moveWindows, moveKey: this.settings.pcApps.moveKey, message: this.message };
+    return { allow: this.allowed, macAccepts: this.macAccepts, open: this.windows.length, streaming: this.streams.size, moved: this.moved.size, moveWindows: this.settings.pcApps.moveWindows, moveKey: this.settings.pcApps.moveKey, hidden: this.settings.pcApps.hidden || [], message: this.message };
   }
 }
 

@@ -126,6 +126,7 @@ func handle(_ line: String) {
       return Capture.Portal(id: id, side: side, display: displayID, from: from, to: to, flags: flags, key: vk, localTarget: localTarget)
     }
     guard Capture.shared.startTap() else { return replyError(id, "event tap failed (Accessibility / Input Monitoring)") }
+    Flash.shared.enabled = (msg["flash"] as? Bool) ?? true // Mouse › Crossing animation
     Flash.shared.prepare()
 #if MULTI
     // `sides` (every edge with a device behind it, Multi-device); `side` alone is one edge.
@@ -142,6 +143,8 @@ func handle(_ line: String) {
 #endif
     Capture.shared.gestures = (msg["gestures"] as? Bool) ?? true
     Capture.shared.dwell = num("dwellMs", 150) / 1000
+    Capture.shared.guardWindow = num("arrivalGuardMs", 500) / 1000
+    Capture.shared.guardInwardPx = num("arrivalGuardPx", 8)
     reply(id)
   case "gesture": // A gesture from the other computer, done by macOS itself
     GesturePost.handle(msg)
@@ -158,6 +161,11 @@ func handle(_ line: String) {
     reply(id)
   case "keepalive":
     break
+  case "crossAnim": // a plugin's crossing animation (shared/crossanim.js), null: ours
+    Flash.shared.setAnim(msg["anim"] as? [String: Any])
+  case "crossAnimPlay": // its preview
+    let at = CGPoint(x: (msg["x"] as? NSNumber)?.doubleValue ?? 0, y: (msg["y"] as? NSNumber)?.doubleValue ?? 0)
+    if (msg["leaving"] as? Bool) ?? true { Flash.shared.leave(at: at, side: msg["side"] as? String) } else { Flash.shared.arrive(at: at, side: msg["side"] as? String) }
   case "crossingWatch":
     Capture.shared.watchCrossingFlags()
   case "crossingFlags":
@@ -224,6 +232,16 @@ func handle(_ line: String) {
   case "lane": // the input lane (Lane.swift, native/tdfast)
     NativeLane.shared.handle(msg, id: id)
 #endif
+  case "notch": // each display's notch, for a plugin's window around it (shared/plugin-windows.js)
+    var notches: [[String: Any]] = []
+    if #available(macOS 12.0, *) {
+      for s in NSScreen.screens {
+        guard let left = s.auxiliaryTopLeftArea, let right = s.auxiliaryTopRightArea,
+              let number = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+        notches.append(["id": number.intValue, "w": Double(s.frame.width - left.width - right.width), "h": Double(s.safeAreaInsets.top)])
+      }
+    }
+    reply(id, ["notch": notches])
   case "ping":
     reply(id)
   case "caps": // Caps Lock, as the other computer's (#131)
@@ -231,7 +249,7 @@ func handle(_ line: String) {
   case "keyLayout": // what each key types alone and with Shift in the current layout (shared/keylayout.js); type: it takes "type"
     let source = msg["source"] as? String
     var r: [String: Any] = ["layout": KeyLayout.current(sourceID: source), "shift": KeyLayout.current(sourceID: source, shift: true),
-                            "type": true, "selectInput": true]
+                            "type": true, "selectInput": true, "dead": KeyLayout.dead(sourceID: source)]
     if let im = InputSources.currentIM() { r["im"] = im } // typing with an input method: its language
     reply(id, r)
   case "selectInput": // an input method of the other computer's language ({lang}), or back to ours ({restore})
@@ -247,6 +265,9 @@ func handle(_ line: String) {
     ])
   case "shelfWatch": // File Shelf: shake a dragged file to open it (ShelfShake.swift)
     ShelfShake.set(on: (msg["on"] as? Bool) ?? false)
+  case "deckDragWatch": // for plugins: a window held by its title bar (WindowDrag.swift)
+    WindowDrag.set(on: (msg["on"] as? Bool) ?? false)
+    reply(id)
   case "notifWatch":
     NotifWatch.shared.set(on: (msg["on"] as? Bool) ?? false)
     reply(id, ["readable": NotifWatch.shared.readable()])
@@ -344,7 +365,7 @@ func handle(_ line: String) {
     pasteboardWatch.set(on: (msg["on"] as? Bool) ?? false)
     reply(id)
   case "frontWatch": // ReZume: the app or window in front changed (FrontWatch.swift), so main looks only then
-    reply(id, ["ax": FrontWatch.shared.set(on: (msg["on"] as? Bool) ?? false)])
+    reply(id, ["ax": FrontWatch.shared.set(on: (msg["on"] as? Bool) ?? false, who: (msg["who"] as? String) ?? "rezume")])
   case "usbWatch": // a phone with USB debugging plugged in or out (UsbWatch.swift): events, not polling
     reply(id, ["present": UsbWatch.shared.start()])
   case "clipboardInfo":
@@ -418,6 +439,9 @@ func handle(_ line: String) {
     reply(id, ["done": Apps.focus(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0)])
   case "appClose":
     reply(id, ["done": Apps.close(wid: (msg["wid"] as? NSNumber)?.intValue ?? 0)])
+  case "flickSides": // Drag.swift
+    FlickEdge.shared.sides = (msg["sides"] as? [String]) ?? []
+    reply(id)
   case "dragStart":
     DragIn.shared.start(drag: (msg["drag"] as? String) ?? "", items: (msg["items"] as? [[String: Any]]) ?? [])
     reply(id)
@@ -442,6 +466,8 @@ func handle(_ line: String) {
   case "bleHold":
     BlePeripheral.shared.hold(advertise: (msg["advertise"] as? Bool) ?? false)
     reply(id)
+  case "bleNear": // the near beacon (NearBeacon.swift)
+    NearBeacon.shared.set(on: (msg["on"] as? Bool) ?? false, token: (msg["token"] as? String) ?? "") { reply(id, ["state": $0]) }
   case "bleSend":
     if let dev = msg["dev"] as? String, let b64 = msg["data"] as? String, let data = Data(base64Encoded: b64) {
       BlePeripheral.shared.send(dev: dev, data: data)
@@ -454,6 +480,34 @@ func handle(_ line: String) {
   case "bleInvite":
     if let dev = msg["dev"] as? String, let text = msg["msg"] as? String { BleLook.shared.invite(dev: dev, text: text) }
     reply(id)
+  case "blpScan":
+    BlePhones.shared.scan((msg["on"] as? Bool) ?? false)
+    reply(id)
+  case "blpLink":
+    if let dev = msg["dev"] as? String { BlePhones.shared.link(dev: dev, hello: (msg["hello"] as? String) ?? "{}") }
+    reply(id)
+  case "blpOpen":
+    if let dev = msg["dev"] as? String { BlePhones.shared.open(dev: dev, as: (msg["as"] as? String) ?? "") }
+    reply(id)
+  case "blpEnd":
+    if let dev = msg["dev"] as? String { BlePhones.shared.end(dev: dev) }
+    reply(id)
+  case "blpSend":
+    if let dev = msg["dev"] as? String, let b64 = msg["data"] as? String, let data = Data(base64Encoded: b64) {
+      BlePhones.shared.send(dev: dev, data: data)
+    }
+  case "blpDrop":
+    if let dev = msg["dev"] as? String { BlePhones.shared.drop(dev: dev) }
+    reply(id)
+  // An iPhone's notifications, calls, now-playing and battery over Bluetooth (Ancs.swift).
+  case "ancsStart":
+    Ancs.shared.start(addr: (msg["addr"] as? String) ?? "", notif: (msg["notif"] as? Bool) ?? false, call: (msg["call"] as? Bool) ?? false, media: (msg["media"] as? Bool) ?? false, battery: (msg["battery"] as? Bool) ?? false)
+    reply(id)
+  case "ancsStop":
+    Ancs.shared.stop()
+    reply(id)
+  case "ancsWrite":
+    if let uuid = msg["uuid"] as? String, let b64 = msg["data"] as? String, let data = Data(base64Encoded: b64) { Ancs.shared.write(uuid: uuid, data: data) }
   case "wifiInfo":
     reply(id, WifiCtl.shared.info())
   case "wifiLocation":

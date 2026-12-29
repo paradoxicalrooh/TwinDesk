@@ -3,6 +3,7 @@
 // device's notifications show on this computer (shared/notifrules.js, settings.notifs):
 //   Pop-ups        TwinDesk's own (Reply, its buttons, pictures, progress), the system's, or none (Recent only)
 //   Copy codes by themselves
+//   Follow the phone's Do Not Disturb (shared/ui-near.js)
 //   Pause pop-ups on a schedule, from … to …
 //   each phone app: Show, No pop-ups (Recent only) or Hide
 // UI.notifShowCard() → {el, update(state)}; state.notifs is settings.notifs with notifs.js's view.
@@ -14,14 +15,21 @@ UI.notifShowCard = () => {
   const set = (p) => api.setNotifs(p);
   const mac = /Mac/.test(navigator.platform || navigator.userAgent);
 
-  const style = UI.segmented([{ value: 'twindesk', label: t('TwinDesk') }, { value: 'system', label: t('System') }, { value: 'none', label: t('None') }], (v) => set({ style: v }));
+  const style = UI.pictures([{ value: 'twindesk', label: t('TwinDesk'), pic: 'pop-twindesk' }, { value: 'system', label: t('System'), pic: 'pop-system' }, { value: 'none', label: t('None'), pic: 'pop-none' }], (v) => set({ style: v }), t('Pop-ups'));
   const styleRow = UI.row(t('Pop-ups'), '', [style.el]);
   // TwinDesk's pop-ups as a card in the corner, or a capsule at the top centre (#355).
-  const look = UI.segmented([{ value: 'card', label: t('Card') }, { value: 'capsule', label: t('Capsule') }], (v) => set({ look: v }));
+  const look = UI.pictures([{ value: 'card', label: t('Card'), pic: 'look-card' }, { value: 'capsule', label: t('Capsule'), pic: 'look-capsule' }], (v) => set({ look: v }), t('Look'));
   const lookRow = UI.row(t('Look'), '', [look.el]);
+
+  // Where along the top the capsule is (#692): out of the way of something else at the centre (Notchie, a notch).
+  const at = UI.segmented([{ value: 'left', label: t('Left') }, { value: '', label: t('Center') }, { value: 'right', label: t('Right') }], (v) => set({ at: v }));
+  const atRow = UI.row(t('Position'), '', [at.el]);
 
   const otp = UI.switch((v) => set({ otpCopy: v }), { label: t('Copy codes by themselves') });
   const otpRow = UI.row(t('Copy codes by themselves'), t('A one-time code goes straight on the clipboard: never to other devices or the clipboard history, and off it after 2 minutes'), [otp]);
+
+  const dnd = UI.dndRow ? UI.dndRow() : null; // the phone's Do Not Disturb (shared/ui-near.js)
+  const away = UI.nearNote ? UI.nearNote('hold') : null;
 
   // The schedule: a switch, then from and to (time inputs, saved when changed).
   const time = (key) => {
@@ -39,9 +47,9 @@ UI.notifShowCard = () => {
   // Each phone app: Show, No pop-ups or Hide.
   const appsBox = el('div');
   const appsHead = el('div', { class: 'notif-apps-head hint', text: t('Each app') });
-  const MODES = [{ value: 'show', label: t('Show') }, { value: 'quiet', label: t('No pop-ups') }, { value: 'hide', label: t('Hide') }];
+  const MODES = [{ value: 'show', icon: 'show', label: t('Show') }, { value: 'quiet', icon: 'quiet', label: t('No pop-ups') }, { value: 'hide', icon: 'hide', label: t('Hide') }];
 
-  const card = UI.card(t('Showing here'), [styleRow, lookRow, otpRow, quietRow, hoursRow, appsHead, appsBox]);
+  const card = UI.card(t('Showing here'), [away && away.el, styleRow, lookRow, atRow, otpRow, dnd && dnd.el, quietRow, hoursRow, appsHead, appsBox].filter(Boolean));
   let key = '';
 
   return {
@@ -50,12 +58,16 @@ UI.notifShowCard = () => {
       const n = s.notifs || {};
       card.hidden = !n.receive;
       if (card.hidden) return;
+      if (away) away.update(s);
+      if (dnd) dnd.update(s);
       const st = n.style === 'twindesk' || n.style === 'none' ? n.style : 'system';
       style.set(st);
       styleRow.setHint(st === 'none' ? t('No pop-ups, and nothing in the system’s notification center: they go in Recent only') : st === 'twindesk' ? t('TwinDesk’s own: Reply, the app’s buttons, pictures and progress right in it') : mac ? t('macOS notifications, with Reply and the app’s buttons') : t('The system’s notifications'));
       lookRow.hidden = st !== 'twindesk';
       look.set(n.look === 'capsule' ? 'capsule' : 'card');
       lookRow.setHint(n.look === 'capsule' ? t('A capsule at the top of the screen; point at it to see all of it') : t('A card in the corner the system’s notifications use'));
+      atRow.hidden = st !== 'twindesk' || n.look !== 'capsule';
+      at.set(n.at === 'left' || n.at === 'right' ? n.at : '');
       otp.set(!!n.otpCopy);
       const q = n.quiet || { on: false, from: '22:00', to: '07:00' };
       quiet.set(!!q.on);

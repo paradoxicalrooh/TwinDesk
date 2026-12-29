@@ -81,6 +81,9 @@ object Search {
         }
         val a = devs[0].first
         if (devs.none { it.first != a }) return ""
+        // The one after to/on/onto… is where it goes ("audio to phone from pc"), wherever it comes.
+        val dest = devs.firstOrNull { (d, to) -> to && devs.any { it.first != d } }
+        if (dest != null) return if (dest.first == 'p') "c2p" else "p2c"
         return if (a == 'c') "c2p" else "p2c"
     }
 
@@ -152,7 +155,7 @@ fun SearchScreen(pages: List<Pair<String, String>>, go: (String) -> Unit) {
         }
         if (found.isEmpty()) {
             Text(
-                if (q.isBlank()) tr("Try “share pc audio to phone”, “dark mode” or “send a file”") else tr("Nothing found"),
+                if (q.isBlank()) tr("Settings, pages, actions") else tr("Nothing found"),
                 color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
             )
         }

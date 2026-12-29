@@ -20,6 +20,24 @@ Bluetooth LE. Discovery uses UDP **47801**. Control messages are JSON (`shared/p
 guest sends **hello**, and the host answers with **welcome**. New capabilities are added as fields in
 those two messages, so an app that doesn't know a field ignores it.
 
+### Ports of your own (#922)
+
+General › Advanced › **TCP port**, **UDP port** and **Everything through one port**. All off by default: with nothing
+set, TwinDesk uses the ports above and nothing here runs. They are read at the start, so a change needs a restart
+(`shared/ports.js`).
+
+- **TCP port:** where other devices connect to this computer. Its discovery beacon says which, so devices nearby
+  find it; by address, type `address:port`. A few numbers aren't allowed, such as 5060 and 6000, as Chromium
+  connects to none of them.
+- **UDP port:** for finding devices, *beside* the standard one, which stays open for older apps and phones.
+- **Everything through one port:** turned on on the computer the others connect to, for a network that lets one TCP
+  port in. The input lane and fx2 aren't offered, so input and files use the session's port, and WebRTC (screens,
+  sound, camera) goes through a relay on that same port (`shared/oneport.js`, `shared/turn.js`): a connection's
+  first byte tells TLS from the relay. **welcome** carries the relay's name and password (`one`), to paired devices
+  only, and the relay reaches this computer and nothing else. The picture stays encrypted end to end. It's a
+  little slower than UDP. A guest needs a TwinDesk that knows `one`; a phone gets the relay with each screen or
+  sound offer, as on the USB cable. An iPhone's own camera and Android TV's camera view don't use it yet.
+
 ### Quiet links (#143)
 
 Each side pings every **PING_MS** (1 s) and closes the socket after **TIMEOUT_MS** (8 s) of silence.
@@ -303,10 +321,61 @@ looked at when a device connects.
 
 Both fields are optional: an older app ignores them, so no capability is needed.
 
+### Resuming inside a file
+
+A Send files file over 8 MB that stops half way (the connection drops, Pause, either app is closed)
+goes on where it was. It works over fx2 only, between computers and with Android, both ways. Smaller
+files are a single request and start over, as does everything sent by `fx`, by `file.chunk` (Bluetooth,
+an older app) or with an iPhone, and every drag and paste: there, whole files are what's kept.
+
+- **Negotiation, per file:** `file.offer {…, rs: {id, m}, q: 1}`. `id` is 32 hex digits, the same whenever
+  the rest of that Send goes (SHA-256 of the first batch's id, a zero byte and `rel`); `m` is when the
+  source was changed (ms). The answer is `file.accept {id, rs: {have: [[first, last]…]}}`: the segments
+  that are there. `rs: {done: 1}`: it came whole already, nothing goes. An accept without `rs` (an older
+  app) means the file goes as before; an older receiver ignores `rs`. A small file's offer has it too, only
+  for that `done` (between computers, remembered while the app runs). No change to hello or welcome.
+- **Segments:** 4 MB each, more for a file over 8 GB (at most 2048 of them, a whole number of MB). The
+  requests carry `&seg=<size>`; `off` is a segment's start, `i` its number, `len` whole segments. A new
+  file still goes as 4 long ranges, so it's as fast as before. Each segment has its own SHA-256, and
+  `file.end {fx2}` carries them all. `file.pull` says `rs: 1`.
+- **What's kept:** the part, under a name of its own (`….macshare-part`; on Android a pending entry only
+  TwinDesk sees), and a record with the sender, the transfer, size, change time, final place and the hash
+  of each segment in the file. A segment is noted once its bytes are written. The file gets its name only
+  when every hash matched. After a restart both sides read and hash what was there again. A segment that
+  doesn't match is the only one that comes again. Another size or change time: it starts over.
+- **Cost:** the record is one short line per segment, added in the background without a disk sync, at most
+  twice a second (once a second on Android). `partials.json` is written when a part is made or left, never as bytes go.
+- **Cleaning:** 7 days, or sooner (the oldest first) when the disk is short for a file coming in. A file
+  there's no room for is refused, `no_space`. Links and files that aren't ours are never opened or removed.
+- **`file.cancel`** has more to say. `hold: true`: this file stops and is offered again in the same batch.
+  `{pause: true, stop?, batch, root}`: the batch waits. `{skip: true, batch}`: that file isn't coming.
+  `{end: true, batch, root}`: cancelled, so what's there of it is deleted. `root` is the first batch's id.
+- **`file.done {ok: false, again: true}`:** the receiver kept what it has and asks for the rest. After four
+  tries without getting further the sender gives up and the batch waits for Retry.
+
+Code: `shared/fx2-engine.js` (segments), `shared/partials.js` (what a computer keeps),
+`shared/recv-batches.js`, Android `Fx2.kt` and `FileParts.kt`. Tests: `shared/test/files-resume.js`.
+
+### The queue
+
+File Sharing › Transfers lists what is sent and received: on its way, waiting, paused, stopped, failed and
+finished (`shared/transfers.js`; Android `Files.queue`). What is sent goes in the list's order
+(`shared/outbox.js`), kept over a restart. A file moved in front of a big one on its way goes first; the big
+one is held and goes on after.
+
+- **`files.ctl {root, op}`**, receiver to sender: `pause`, `stop`, `resume` or `cancel` for a Send coming in.
+  Only when its offers said `q: 1`; with an older sender the receiver has only Cancel.
+- **Progress:** the list is redrawn at most twice a second, and only while files move and the window is on a
+  screen. On Android it and the notification change at most once a second. Nothing runs when nothing moves.
+
 ### File size
 
 `FILE_MAX_BYTES` is 16 TiB (it was 4 GiB, #143). Offers above an older app's 4 GiB are refused there
 with `too_big`, as before.
+
+## The phone's state
+
+`near.want`, `near.key`, `near.state`, `near.lock` and `contacts.dump`: [phone-state.md](phone-state.md).
 
 ## Compatibility
 

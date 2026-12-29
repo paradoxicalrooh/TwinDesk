@@ -22,9 +22,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,7 +69,7 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
         }
         Text(if (clip) tr("Clipboard history") else tr("Notification history"), color = pal.text, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
         Text(
-            if (core.history.save) tr("Kept encrypted on this device for {count} days", "count" to core.history.days) else tr("Since TwinDesk opened. Keep history on its page to keep it longer"),
+            if (core.history.save) tr("Kept encrypted on this device for {count} days", "count" to core.history.days) else tr("Since TwinDesk opened. Keep history to retain it"),
             color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp),
         )
         Row(
@@ -125,17 +122,13 @@ fun HistoryCard(core: Core, what: String) {
                 colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text),
             ) { Text(tr("Open"), fontSize = 14.sp) }
         }
-        SwitchRow(tr("Keep history"), if (h.save) tr("Encrypted on this device, with a key only TwinDesk can use") else tr("Off: forgotten when TwinDesk quits"), h.save) { h.setSave(it) }
+        SwitchRow(tr("Keep history"), if (h.save) tr("Encrypted on this device") else tr("Off: forgotten when TwinDesk quits"), h.save) { h.setSave(it) }
         if (h.save) {
             MacRow(tr("Keep for"), tr("Older items are deleted"))
             val opts = listOf(1 to tr("A day"), 7 to tr("A week"), 30 to tr("30 days"), 365 to tr("A year"))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                opts.forEachIndexed { i, (d, label) ->
-                    SegmentedButton(selected = h.days == d, onClick = { h.setDays(d) }, shape = SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(label, fontSize = 12.sp, maxLines = 1) }
-                }
-            }
+            Choice(opts, h.days, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), fill = true) { h.setDays(it) }
         }
         if (h.error.isNotEmpty()) MacRow(h.error, "")
-        SwitchRow(tr("Shortcut on the Overview"), tr("Opens this history"), pinned) { Tiles.set(core.store, tile, it); pinned = it; core.changed() }
+        SwitchRow(tr("Shortcut on Home"), tr("Opens this history"), pinned) { Tiles.set(core.store, tile, it); pinned = it; core.changed() }
     }
 }

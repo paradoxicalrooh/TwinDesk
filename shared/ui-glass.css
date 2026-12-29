@@ -1,5 +1,6 @@
 /* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
-/* General › Appearance › Style › Glass (html.glass; shared/look-early.js and UI.look set it): the
+/* Glass, the look until 3.4.2: what Aether (General › Appearance › Style, the default) is built on in ui-look.css,
+   and a store theme with "base": "glass" as it was (html.glass; shared/look-early.js and UI.look set it): the
    iPad app's look on the computers. One soft gradient of the accent behind the whole window (into
    its neighbour on the colour wheel, as the iPad's backdrop); the sidebar a frosted pane over it;
    cards a touch translucent with a lit top edge; what the accent fills (the selection, tiles that
@@ -75,6 +76,8 @@
 /* A page in sections pins its title: a blur of what's under it (the iPad's bar), so it melts into the
    gradient and frosts the cards passing beneath. The one blur in Glass, the size of the title strip. */
 .glass .page:has(.sections) .page-head { background: transparent; -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+/* The update banner sticks too (updater.css): what scrolls under it is blurred, as under the head, not read through it (#470). */
+.glass .updater-banner { -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
 
 /* ---------- surfaces ---------- */
 .glass .card, .glass .dir-card { border-color: transparent; background: linear-gradient(180deg, var(--sheen), transparent 40%), var(--card); box-shadow: var(--card-shadow); }
@@ -190,6 +193,7 @@ html[dir="rtl"] .code,
 html[dir="rtl"] .code-hint { direction: ltr; unicode-bidi: isolate; }
 html[dir="rtl"] input[type="text"],
 html[dir="rtl"] input[type="search"],
+html[dir="rtl"] input[type="password"],
 html[dir="rtl"] textarea { unicode-bidi: plaintext; }
 html[dir="rtl"] .page-head h1,
 html[dir="rtl"] .app-name { letter-spacing: normal; }

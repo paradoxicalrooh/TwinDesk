@@ -27,6 +27,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Duplex } = require('stream');
 const { EventEmitter } = require('events');
+const { ByteQueue } = require('../shared/bytequeue.js');
 
 const VERSION = '5.0.1';
 const DEVICE_JAR = '/data/local/tmp/twindesk-scrcpy-server.jar';
@@ -41,6 +42,7 @@ const TYPE = {
 // MotionEvent / KeyEvent actions
 const ACTION = { DOWN: 0, UP: 1, MOVE: 2, HOVER_MOVE: 7, HOVER_EXIT: 10 };
 const POINTER_MOUSE = -1n;
+const noOpus = new Set(); // serials whose phone couldn't make Opus
 const pushed = new Map(); // serial -> the push of the jar (one per run, shared by every session)
 const relayPushed = new Map(); // serial -> the push of the relay
 // Only a phone on wireless debugging (adb connect's "1.2.3.4:5555") has an address to reach directly.
@@ -67,6 +69,8 @@ class Session extends EventEmitter {
     this.height = 0;
     this.seq = 1n;
     this.log = [];
+    this.videoStarted = false;
+    this.pendingResize = null;
   }
 
   async start() {
@@ -100,7 +104,7 @@ class Session extends EventEmitter {
     const args = [`scid=${this.scid}`, 'tunnel_forward=true'];
     if (!opts.video) args.push('video=false');
     if (!opts.audio) args.push('audio=false');
-    else args.push('audio_codec=raw');
+    else if (!(this.opus = !!opts.opus && !noOpus.has(serial))) args.push('audio_codec=raw'); // else Opus, scrcpy's default
     if (!opts.control) args.push('control=false');
     else if (!opts.clipboardAutosync) args.push('clipboard_autosync=false');
     if (opts.video && opts.maxSize) args.push(`max_size=${opts.maxSize | 0}`);
@@ -232,27 +236,22 @@ class Session extends EventEmitter {
 
   // Byte readers: each socket feeds a small buffer, and an async loop takes exact lengths.
   _reader(sock) {
-    let buf = Buffer.alloc(0);
+    const buf = new ByteQueue();
     let want = null;
     sock.on('data', (d) => {
-      buf = buf.length ? Buffer.concat([buf, d]) : d;
+      buf.push(d);
       if (want && buf.length >= want.n) {
         const w = want;
         want = null;
-        const out = buf.subarray(0, w.n);
-        buf = buf.subarray(w.n);
-        w.resolve(out);
+        w.resolve(w.own ? buf.own(w.n) : buf.take(w.n));
       }
     });
     sock.on('close', () => want && want.reject(localError('closed')));
     sock.resume();
-    return (n) => new Promise((resolve, reject) => {
-      if (buf.length >= n) {
-        const out = buf.subarray(0, n);
-        buf = buf.subarray(n);
-        return resolve(out);
-      }
-      want = { n, resolve, reject };
+    // own: in memory of its own, to keep or send on; else only for reading now
+    return (n, own = false) => new Promise((resolve, reject) => {
+      if (buf.length >= n) return resolve(own ? buf.own(n) : buf.take(n));
+      want = { n, own, resolve, reject };
     });
   }
 
@@ -274,9 +273,16 @@ class Session extends EventEmitter {
           }
           const ptsFlags = h.readBigUInt64BE(0);
           const size = h.readUInt32BE(8);
-          const data = Buffer.from(await read(size)); // own copy: it goes to the window
+          const data = await read(size, true); // own copy: it goes to the window
+          const config = !!(ptsFlags & (1n << 62n));
+          if (!config && !this.videoStarted) {
+            this.videoStarted = true;
+            const pending = this.pendingResize;
+            this.pendingResize = null;
+            if (pending) this.resizeDisplay(...pending);
+          }
           this.emit('video', {
-            config: !!(ptsFlags & (1n << 62n)), key: !!(ptsFlags & (1n << 61n)),
+            config, key: !!(ptsFlags & (1n << 61n)),
             pts: Number(ptsFlags & ((1n << 61n) - 1n)), data,
           });
         }
@@ -287,13 +293,14 @@ class Session extends EventEmitter {
       loops.push((async () => {
         if (firstKind === 'audio') this.emit('name', (await read(64)).toString('utf8').replace(/\0.*$/s, ''));
         const codec = (await read(4)).readUInt32BE(0);
+        if (codec <= 1 && this.opus) noOpus.add(this.serial); // no Opus encoder there: raw from the next session on
         this.emit('audioCodec', codec);
         if (codec <= 1) return; // the phone can't capture its sound (Android 11+ only)
         for (;;) {
           const h = await read(12);
           const ptsFlags = h.readBigUInt64BE(0);
           const size = h.readUInt32BE(8);
-          const data = Buffer.from(await read(size));
+          const data = await read(size, true);
           this.emit('audio', { config: !!(ptsFlags & (1n << 62n)), pts: Number(ptsFlags & ((1n << 61n) - 1n)), data });
         }
       })());
@@ -460,6 +467,12 @@ class Session extends EventEmitter {
   }
 
   resizeDisplay(w, h) {
+    if (this.closed) return;
+    // Flex resize can arrive from ResizeObserver before scrcpy initializes its encoder.
+    if (this.opts.newDisplay && !this.videoStarted) {
+      this.pendingResize = [w, h];
+      return;
+    }
     const b = Buffer.alloc(5);
     b[0] = TYPE.RESIZE_DISPLAY;
     b.writeUInt16BE(Math.max(1, Math.min(0xffff, w | 0)), 1);
@@ -549,7 +562,9 @@ class Sealed extends Duplex {
   open(ct) {
     const d = crypto.createDecipheriv('aes-128-gcm', this.key, Sealed.nonce(1, this.rx++));
     d.setAuthTag(ct.subarray(ct.length - 16));
-    return Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+    const p = d.update(ct.subarray(0, ct.length - 16));
+    d.final(); // GCM: no more bytes, only the check (throws)
+    return p;
   }
 
   setNoDelay() {}
@@ -571,7 +586,8 @@ function connectSealed({ host, port, key }) {
   return new Promise((resolve, reject) => {
     const tcp = net.connect({ host, port });
     tcp.setNoDelay(true);
-    let buf = Buffer.alloc(0);
+    const buf = new ByteQueue();
+    let len = -1; // of the sealed frame coming in, once its header is read
     let s = null;
     let settled = false;
     const fail = (e) => {
@@ -588,22 +604,24 @@ function connectSealed({ host, port, key }) {
       if (s && !s.destroyed) { s.push(null); s.destroy(); }
     });
     tcp.on('data', (d) => {
-      buf = buf.length ? Buffer.concat([buf, d]) : d;
+      buf.push(d);
       if (!s) {
         if (buf.length < 16) return;
-        const k = crypto.createHmac('sha256', key).update(buf.subarray(0, 16)).digest().subarray(0, 16);
-        buf = buf.subarray(16);
+        const k = crypto.createHmac('sha256', key).update(buf.take(16)).digest().subarray(0, 16);
         s = new Sealed(tcp, k);
         settled = true;
         clearTimeout(timer);
         tcp.write(s.seal(Buffer.from('TDR1')));
         resolve(s);
       }
-      while (buf.length >= 4) {
-        const len = buf.readUInt32BE(0);
-        if (buf.length < 4 + len) break;
-        const ct = buf.subarray(4, 4 + len);
-        buf = buf.subarray(4 + len);
+      for (;;) {
+        if (len < 0) {
+          if (buf.length < 4) break;
+          len = buf.take(4).readUInt32BE(0);
+        }
+        if (buf.length < len) break;
+        const ct = buf.take(len);
+        len = -1;
         let p;
         try { p = s.open(ct); } catch { return void s.destroy(); }
         s.push(p);

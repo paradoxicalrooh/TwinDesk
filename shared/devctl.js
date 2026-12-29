@@ -4,7 +4,7 @@
 //   dev.do    {do, on?, level?, mode?, id?, stream?}  ask the other side (ring, ringStop, lock, sleep,
 //             bluetooth, dnd, volume; a phone also qs {id, on} and ringer {mode})
 //   dev.state {can: {ring, lock, …}, ringing, bluetooth?, dnd?, volume?, battery?, charging?, qs?: {wifi, bluetooth, …,
-//             detail: {id: text}, panel: {id: true}, volume, ringer}, top?: [package]}
+//             detail: {id: text}, panel: {id: true}, volume, vols?: {ring, notification, alarm}, ringer}, top?: [package]}
 // Sent at the start of every session and whenever something changed. A side that doesn't know them
 // (an older TwinDesk) never answers: Overview then leaves the controls out.
 // Looking (asks: 1 in our dev.state): this side's window shows the other side's controls only while
@@ -12,6 +12,8 @@
 // says asks reads its own volume, Bluetooth… (processes: PowerShell on Windows) only while asked
 // within ASKED_MS, instead of every POLL_MS for the whole session. A peer without asks (an older
 // TwinDesk, a phone): every POLL_MS as before.
+// perf: 1 in our dev.state: a phone may ask how busy this computer is (perf.ask, shared/perf.js, loaded
+// with the first ask), whatever modules are on. Nothing is read or sent for it otherwise.
 // link: on(type | 'welcome' | 'closed', fn), send(msg), current? (the session's ctx: os)
 // local: DevLocal (shared/devlocal.js); adb() → {adb, serial} while a phone's wireless debugging is
 // ready (what an app can't switch on the phone goes that way: shared/devadb.js), else null.
@@ -24,7 +26,8 @@ const AppInfo = require('./appinfo.js');
 
 const T = { DO: 'dev.do', STATE: 'dev.state' };
 const DOS = ['ring', 'ringStop', 'lock', 'sleep', 'bluetooth', 'dnd', 'volume', 'qs', 'ringer', 'mediaHere'];
-const QS = ['wifi', 'bluetooth', 'data', 'hotspot', 'torch', 'dnd', 'rotate', 'saver'];
+const QS = ['wifi', 'bluetooth', 'data', 'hotspot', 'torch', 'dnd', 'rotate', 'autobright', 'saver'];
+const VOLS = ['ring', 'notification', 'alarm']; // a phone's other volumes (qs.vols; not from one before 3.5.0)
 const POLL_MS = 60000;
 const ASKED_MS = 150000; // a peer that asks: our state stays fresh this long after its last ask
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -45,6 +48,7 @@ function clean(m) {
       if (m.qs.panel && m.qs.panel[k] === true) q.panel[k] = true;
     }
     q.volume = level(m.qs.volume);
+    if (m.qs.vols && typeof m.qs.vols === 'object') q.vols = Object.fromEntries(VOLS.filter((k) => typeof m.qs.vols[k] === 'number').map((k) => [k, level(m.qs.vols[k])]));
     q.ringer = ['ring', 'vibrate', 'silent'].includes(m.qs.ringer) ? m.qs.ringer : undefined;
     out.qs = q;
   }
@@ -67,9 +71,10 @@ class DevCtl extends EventEmitter {
   // watching(): this side's window is on screen (so it asks the other side); null: never asks.
   // sharedLocal: one DevLocal for every device's DevCtl (devctl-mesh.js): a device going stops only a
   // ring it started, and DevCtlSet hears the ring stopping by itself.
-  constructor({ link, local, adb, version = '', peerName = null, watching = null, sharedLocal = false }) {
+  // perf: {helper()?} for shared/perf.js (the Mac's helper); null: this side never offers it.
+  constructor({ link, local, adb, version = '', peerName = null, watching = null, sharedLocal = false, perf = {} }) {
     super();
-    Object.assign(this, { link, local, adb: adb || (() => null), version, peerName, watching, sharedLocal });
+    Object.assign(this, { link, local, adb: adb || (() => null), version, peerName, watching, sharedLocal, perf });
     this.rang = false; // this device started a ring here
     this.askedAt = 0; // the other side's last ask
     this.told = new Set(); // device|version already told about this run
@@ -100,6 +105,7 @@ class DevCtl extends EventEmitter {
       if (first) this._checkApp();
     });
     link.on(T.DO, (m) => this._asked(m || {}));
+    if (perf) link.on('perf.ask', () => this._perfAsked());
     if (local && !sharedLocal) local.onStop = () => this._sendState(true); // ringing stopped by itself
     this.timer = setInterval(() => {
       if (!this.sessionUp) return;
@@ -123,6 +129,13 @@ class DevCtl extends EventEmitter {
     this.link.send({ ...JSON.parse(this.mine), ask: true });
   }
 
+  // A plugin looks at the other side's state (control.devices.state): asked at most every half minute.
+  peek() {
+    if (!this.sessionUp || !this.remote || !this.remote.asks || Date.now() - (this.peeked || 0) < 30000) return;
+    this.peeked = Date.now();
+    this._ask();
+  }
+
   // The main window came on screen (main.js): a fresh state now rather than at the next minute.
   look() {
     if (this._looking()) this._ask();
@@ -137,7 +150,9 @@ class DevCtl extends EventEmitter {
     if (c.level != null) msg.level = level(c.level);
     if (typeof c.id === 'string') msg.id = str(c.id, 20);
     if (typeof c.mode === 'string') msg.mode = str(c.mode, 10);
-    if (typeof c.stream === 'string') msg.stream = str(c.stream, 10);
+    if (typeof c.stream === 'string') msg.stream = str(c.stream, 12);
+    // A phone that knows only its media volume would change that one instead.
+    if (VOLS.includes(msg.stream) && !(this.remote && this.remote.qs && this.remote.qs.vols)) return;
     // A phone: what only opens a panel there (or Lock without its Accessibility) over ADB, when ready.
     const r0 = this.remote;
     const a = this.adb();
@@ -150,6 +165,7 @@ class DevCtl extends EventEmitter {
     else if (c.do === 'ringStop') r.ringing = false;
     else if (c.do === 'qs' && r.qs && msg.id in r.qs && !r.qs.panel[msg.id]) r.qs[msg.id] = !!msg.on;
     else if (c.do === 'ringer' && r.qs) r.qs.ringer = msg.mode;
+    else if (c.do === 'volume' && VOLS.includes(msg.stream)) r.qs.vols[msg.stream] = msg.level;
     else if (c.do === 'volume') { if (r.qs && msg.stream === 'media') r.qs.volume = msg.level; else r.volume = msg.level; }
     else if (c.do === 'bluetooth' || c.do === 'dnd') r[c.do] = msg.on;
     this.emit('change');
@@ -176,10 +192,21 @@ class DevCtl extends EventEmitter {
     setTimeout(() => this._sendState(true), m.do === 'bluetooth' ? 1500 : 300); // the radio takes a moment
   }
 
+  // A tap on a phone's PC performance widget: one answer to each ask.
+  async _perfAsked() {
+    const cur = this.link.current;
+    if (!this.sessionUp || !cur || (cur.os !== 'android' && cur.os !== 'ios')) return;
+    const { shared, T: PT } = require('./perf.js');
+    try {
+      const v = await shared({ helper: this.perf.helper, battery: () => (this.local && this.local.batteryKnown ? this.local.batteryKnown() : {}) }).get();
+      if (this.sessionUp) this.link.send({ t: PT.PERF, ...v });
+    } catch (e) { console.log('[perf] ' + e.message); }
+  }
+
   async _sendState(force) {
     if (!this.local || !this.sessionUp) return;
     const st = await this.local.state();
-    const msg = { t: T.STATE, can: this.local.can(), ...st, ...(this.version ? { app: { v: this.version, f: AppInfo.mine() } } : {}), ...(this.watching ? { asks: 1 } : {}) };
+    const msg = { t: T.STATE, can: this.local.can(), ...st, ...(this.version ? { app: { v: this.version, f: AppInfo.mine() } } : {}), ...(this.watching ? { asks: 1 } : {}), ...(this.perf ? { perf: 1 } : {}) };
     const k = JSON.stringify(msg);
     if (!force && k === this.mine) return;
     this.mine = k;

@@ -11,6 +11,7 @@ const path = require('path');
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
+require('../shared/viewer-close.js'); // Close in the middle of its window while there is no picture
 const I18n = require('../shared/i18n.js');
 const { attachKeys } = require('./viewer-keys');
 const { DockStub, addToDock } = require('./dockstub');
@@ -126,6 +127,13 @@ class PcApps extends EventEmitter {
 
   open(id) {
     if (!this.server.current || !this.takes) return;
+    const open = [...this.wins.values()].find((w) => w.info.id === String(id) && !w.info.popup && !w.win.isDestroyed());
+    if (open) {
+      if (open.win.isMinimized()) open.win.restore();
+      open.win.show();
+      open.win.focus();
+      return;
+    }
     const name = this._appName(String(id)) || { key: 'the app' };
     this.emit('popup', 'away', { key: 'Opening {app} on {name}…', vars: { app: name, name: this.server.current.name } });
     this.launch[String(id)] = '';
@@ -267,10 +275,23 @@ class PcApps extends EventEmitter {
       this._toWin(w, { t: 'blur' });
     });
     // The person resized it here: resize the PC window to match (the capture follows).
-    win.on('resized', () => {
+    // Throttled during drag so the remote window keeps up smoothly without waiting for drag end.
+    const sendSize = (force) => {
+      if (win.isDestroyed() || !this.server.current) return;
       const [cw, ch] = win.getContentSize();
+      const pw = Math.round(cw * w.info.scale), ph = Math.round(ch * w.info.scale);
+      if (!force && Math.abs(pw - w.info.w) <= 2 && Math.abs(ph - w.info.h) <= 2) return;
       w.sizedAt = Date.now();
-      if (this.server.current) this.server.sendToClient({ t: T.PAPP_SIZE, wid: w.info.wid, w: Math.round(cw * w.info.scale), h: Math.round(ch * w.info.scale) });
+      this.server.sendToClient({ t: T.PAPP_SIZE, wid: w.info.wid, w: pw, h: ph });
+    };
+    win.on('resize', () => {
+      clearTimeout(w.sizeTimer);
+      const wait = Math.max(0, 100 - (Date.now() - w.sizedAt));
+      w.sizeTimer = setTimeout(() => sendSize(false), wait);
+    });
+    win.on('resized', () => {
+      clearTimeout(w.sizeTimer);
+      sendSize(true);
     });
     // The red button closes the PC window; this one goes when the PC's list drops it.
     win.on('close', (e) => {
@@ -279,6 +300,7 @@ class PcApps extends EventEmitter {
       if (this.server.current) this.server.sendToClient({ t: T.PAPP_CLOSE, wid: w.info.wid });
     });
     win.on('closed', () => {
+      clearTimeout(w.sizeTimer);
       w.keys.release();
       if (this.wins.get(w.info.wid) === w) this.wins.delete(w.info.wid);
       this._stubs();
@@ -343,7 +365,7 @@ class PcApps extends EventEmitter {
     const w = this.wins.get(Number(m.wid));
     if (!w || w.win.isDestroyed()) return; // not listed (yet): the PC lists before it offers
     w.session = m.session;
-    this._toWin(w, { t: 'offer', session: m.session, sdp: m.sdp, audio: false, volume: 0, input: true });
+    this._toWin(w, { t: 'offer', session: m.session, sdp: m.sdp, ice: m.ice, audio: false, volume: 0, input: true });
   }
 
   _toWin(w, m) {

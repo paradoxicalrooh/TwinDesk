@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class Remote(core: Core) : Feature(core) {
@@ -22,6 +23,7 @@ class Remote(core: Core) : Feature(core) {
     @Volatile var active = false; private set // RemoteActivity is in front
     private var host: WebHost? = null
     private var mode = "pad"
+    private var unlockJob: kotlinx.coroutines.Job? = null
     @Volatile private var ble: Boolean? = null // what the page was last told (through Bluetooth it sends moves less often)
 
     // The touchpad's pointer speed (also the gamepad's right stick and the screen viewer's touchpad).
@@ -37,6 +39,13 @@ class Remote(core: Core) : Feature(core) {
     fun setTapClick(on: Boolean) { core.store.setFlag("remote.tapClick", on); push() }
     val flipScroll: Boolean get() = core.store.flag("remote.flipScroll", false) // the touchpad's and air mouse's scrolling the other way
     fun setFlipScroll(on: Boolean) { core.store.setFlag("remote.flipScroll", on); push() }
+
+    // On-screen gamepad (the Screen page): this gamepad, its layout and keys, over the computer's screen
+    // (ViewerActivity). Off until turned on; how solid it is there, in percent.
+    val overScreen: Boolean get() = core.store.flag("screen.gamepad", false)
+    fun setOverScreen(v: Boolean) { core.store.setFlag("screen.gamepad", v); core.changed() }
+    val overOpacity: Int get() = core.store.prefsString("screen.gamepadOpacity", "50").toIntOrNull()?.coerceIn(10, 100) ?: 50
+    fun setOverOpacity(v: Int) { core.store.setPrefsString("screen.gamepadOpacity", "${v.coerceIn(10, 100)}"); push() }
 
     // An older TwinDesk on a Mac or Linux doesn't take the remote (it never answers remote.hello).
     val unsupported: Boolean get() = allowed == null && active && core.host?.os.let { it == "mac" || it == "linux" }
@@ -63,8 +72,9 @@ class Remote(core: Core) : Feature(core) {
     fun opts(): JSONObject {
         ble = core.link.ble
         return msg("opts", "mode" to mode, "name" to (core.host?.name ?: tr("the computer")), "me" to core.store.deviceName, "connected" to (core.host != null),
-            "os" to (core.host?.os ?: ""), "ble" to core.link.ble, "speed" to speed.toDouble(), "tap" to tapClick, "flip" to flipScroll, "smooth" to smooth, "pad" to padMap(), "layout" to layout(),
+            "os" to (core.host?.os ?: ""), "ble" to core.link.ble, "speed" to speed.toDouble(), "tap" to tapClick, "flip" to flipScroll, "smooth" to smooth, "pad" to padMap(), "layout" to layout(), "opacity" to overOpacity / 100.0,
             "bt" to (core.btPadMade && core.btPad.connected), "btName" to (if (core.btPadMade) core.btPad.hostName else ""),
+            "canUnlock" to core.unlock.canUnlockHost(),
             // The gamepad's Keys: its controls and what each can press.
             "controls" to org.json.JSONArray(CONTROLS.map { org.json.JSONArray(listOf(it.first, it.second)) }),
             "keys" to org.json.JSONArray(KEYS.map { org.json.JSONArray(listOf(it.first, it.second)) }))
@@ -74,6 +84,10 @@ class Remote(core: Core) : Feature(core) {
     fun btChanged() {
         host?.post(opts())
         core.changed()
+    }
+
+    fun pushUnlock() {
+        host?.post(msg("unlock", "canUnlock" to core.unlock.canUnlockHost()))
     }
 
     private fun push() {
@@ -173,6 +187,7 @@ class Remote(core: Core) : Feature(core) {
 class RemoteActivity : ComponentActivity() {
     private var host: WebHost? = null
     private var mode = "pad"
+    private var unlockJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -197,6 +212,7 @@ class RemoteActivity : ComponentActivity() {
                     if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
                     else ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
                 "keyboard" -> host?.keyboard(true)
+                "unlock" -> Core.get(this).unlock.want()
                 "padReset" -> Core.get(this).remote.resetPad() // the gamepad's Keys › Reset
                 "keyboardOff" -> host?.keyboard(false)
             }
@@ -212,6 +228,7 @@ class RemoteActivity : ComponentActivity() {
             }
             setContentView(frame)
         } else setContentView(h.view)
+        if (mode != "voice") Fold.stand(this, lower = true)
     }
 
     // The presentation remote: the volume keys go back (up) and forward (down) a slide, as on a clicker.
@@ -224,11 +241,21 @@ class RemoteActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        host?.let { Core.get(this).remote.attach(it, mode) }
+        val core = Core.get(this)
+        host?.let { core.remote.attach(it, mode) }
+        unlockJob?.cancel()
+        unlockJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            core.version.collect {
+                core.remote.pushUnlock()
+                if (core.unlock.pending != null) core.unlock.prompt(this@RemoteActivity)
+            }
+        }
     }
 
     override fun onStop() {
         super.onStop()
+        unlockJob?.cancel()
+        unlockJob = null
         host?.let { Core.get(this).remote.detach(it) }
     }
 

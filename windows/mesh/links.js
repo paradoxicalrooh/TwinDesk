@@ -59,13 +59,24 @@ class LinkManager extends EventEmitter {
     return this.links.get(id) || null;
   }
 
+  // Computers last reached over Bluetooth that are away now and not disconnected by hand (#655).
+  bleMissing() {
+    return this.list().filter((l) => l.pairing && !l.authed && !l.stopped && !this.inbound.has(l.pairing.macId)
+      && (l.pairing.ble === true || String(l.pairing.address).startsWith('ble:')));
+  }
+
+  // A session here runs over Bluetooth, or is being opened over it.
+  bleLive() {
+    return this.list().some((l) => l.transport === 'ble' && l.ws);
+  }
+
   // The pairing in progress: its state for the UI ({phase, code, error, ...}) or null.
   pairState() {
     return this.pairLink ? this.pairLink.pairState : null;
   }
 
-  // Dial the computer at target {address, port, macName} to pair with it. One pairing at a time.
-  startPairing({ address, port, macName, route } = {}) {
+  // Dial the computer at target {address, port, macName, id, route} to pair with it. One pairing at a time.
+  startPairing({ address, port, macName, id, route } = {}) {
     if (this.closed) return false;
     if (this.pairLink) {
       if (this.pairLink.pairState && this.pairLink.pairState.phase !== 'failed') return false;
@@ -74,7 +85,7 @@ class LinkManager extends EventEmitter {
     if (this.links.size >= P.MAX_DEVICES) return false;
     const link = this._newLink(null);
     this.pairLink = link;
-    link.startPairing({ address, port, macName, route }); // route: the network picked (Found nearby)
+    link.startPairing({ address, port, macName, id, route }); // id: one met over Bluetooth; route: the network picked (Found nearby)
     return true;
   }
 
@@ -174,6 +185,10 @@ class LinkManager extends EventEmitter {
   bindServer(server) {
     this.server = server;
     server.on('client', (ctx) => this.inboundConnected(ctx.deviceId));
+    server.on('parted', (ctx) => {
+      const link = server.clients.get(ctx.deviceId) === ctx && this.links.get(ctx.deviceId);
+      if (link && !link.authed) link.disconnect(); // Disconnect on either side: ours stays away until Connect too
+    });
     server.on('closed', (ctx) => {
       if (ctx.authed && ctx.deviceId && !server.clients.has(ctx.deviceId)) this.inboundDisconnected(ctx.deviceId);
     });
@@ -186,7 +201,9 @@ class LinkManager extends EventEmitter {
     this.inbound.add(id);
     this.waitSince.delete(id);
     const link = this.links.get(id);
-    if (link) link.yieldSession(); // authenticated, or still dialling: it yields either way
+    if (!link) return;
+    link.stopped = null;
+    link.yieldSession(); // authenticated, or still dialling: it yields either way
   }
 
   // The inbound link of device id ended: we wait for it to come back, then dial ourselves.

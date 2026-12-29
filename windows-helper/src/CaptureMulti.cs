@@ -49,7 +49,7 @@ namespace MacShare
         // edge: the side that was crossed (null: the pointer's own edge, or none), for the animation.
         public void Begin(bool mouse, bool keys, string edge)
         {
-            if (capturing) { capMouse = mouse; capKeys = keys; return; }
+            if (capturing) { bool more = keys && !capKeys; capMouse = mouse; capKeys = keys; if (more) KeysFirst(); return; }
             mouseArrivalGuard = false;
             capturing = true; capMouse = mouse; capKeys = keys;
             CrossingReset();
@@ -73,12 +73,16 @@ namespace MacShare
             }
             pushes.Clear();
             lastCross = DateTime.UtcNow; arrivalSide = null;
+            KeysFirst();
         }
 
         // side == null: put the pointer back where capture began.
         public void Stop(string side, double offset)
         {
-            if (!capturing) return;
+            // Not capturing here can still mean a blank cursor: the agent that hid it may
+            // have exited on a desktop change (#473). Shown again only if it is blank, so the
+            // other stops (home, a refused take) don't log and retry for nothing.
+            if (!capturing) { HideCursor.ShowIfBlank(); return; }
             // Moves the hook already worked out from the parked spot (the middle) are dropped once the
             // pointer is home (MouseArrivalGuard): let through, a fast move threw it back to the middle.
             // Armed before capturing goes off, so the hook never sees one without the other.
@@ -133,7 +137,7 @@ namespace MacShare
             Native.POINT p;
             Native.GetCursorPos(out p);
             if (retArmed) { FeedReturn(p.x, p.y, dx, dy); return; }
-            if (!DriveOther || (AnyButtonDown() && !AppWindows.Grabbing)) { pushes.Clear(); return; } // Rule 6: no crossing mid-drag
+            if (!DriveOther || HoldReturn || (AnyButtonDown() && !AppWindows.Grabbing)) { pushes.Clear(); return; } // Rule 6: no crossing mid-drag
             if (!EdgeAllowed()) { pushes.Clear(); return; } // hold-to-cross: not without the key (Crossing.cs)
             if (PortalStep(new Point(p.x, p.y), dx, dy)) return; // through a cursor portal (Portals.cs)
             foreach (string side in Sides)

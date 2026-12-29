@@ -9,6 +9,8 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures, itemView } = require('../../shared/clipimage.js');
+const Recent = require('../../shared/cliprecent.js');
+const { putText } = require('../../shared/clipput.js');
 
 const electronClipboard = electron.clipboard; // undefined under plain node (tests inject one)
 const POLL_MS = 500; // instant mode: how often the clipboard is checked for a new copy
@@ -165,7 +167,7 @@ class Clip {
   // Call after settings.clipboard changed.
   applySettings() {
     const c = this.cfg;
-    if (c.historySize < this.history.length) this.history.length = c.historySize;
+    this.history = Recent.trim(this.history, c.historySize); // pinned ones stay
     this._applyPoll();
     this.sendPolicy();
     this.onChange();
@@ -204,7 +206,9 @@ class Clip {
   // the formats alone miss a picture copied after another. offerClipboard() sends
   // each picture once (sigOf), so looking again costs a read, nothing more.
   async pollOnce() {
+    if (this.putting) return;
     const t = await this._readText();
+    if (this.putting) return;
     const copied = this.copied;
     this.copied = false;
     let picture = false;
@@ -233,14 +237,8 @@ class Clip {
     // What went out last is no longer on the other side once something came in, and the other way
     // round: copying it again must send it again (#223).
     if (dir === 'in') this.lastSync.sent = null; else this.lastSync.received = null;
-    const n = this.cfg.historySize;
-    if (!n) return;
-    if (typeof item === 'string') {
-      this.history = this.history.filter((h) => h.text !== item || h.dir !== dir);
-      item = { text: item, size: Buffer.byteLength(item, 'utf8') };
-    }
-    this.history.unshift({ dir, at, ...item, from: from || '' });
-    if (this.history.length > n) this.history.length = n;
+    // Pause, Move to the top, pinned items: shared/cliprecent.js
+    this.history = Recent.add(this.history, dir, item, { cfg: this.cfg, at, extra: { from: from || '' } });
     trimPictures(this.history);
   }
 
@@ -251,6 +249,11 @@ class Clip {
     if (typeof on === 'string' && on) return on.slice(0, 100);
     const f = this.mesh.get(from);
     return (f && f.name) || from;
+  }
+
+  // What is on the clipboard afterwards: the text, or the old one if the write didn't land (#462).
+  _putText(text) {
+    return putText(this, text, () => this._readText(), (t) => this.clipboard.writeText(t));
   }
 
   async _onClip(m, from) {
@@ -264,12 +267,12 @@ class Clip {
     const name = this._nameOf(r.msg.o, m.on, from);
     if (!this.latest.accept(r.msg, 'text')) return void console.log(`[clip] text from ${name} (${m.text.length} characters, by ${this._name(from)}) is older than the newest copy here: not applied`);
     const text = m.text;
-    console.log(`[clip] text from ${name} (${text.length} characters, by ${this._name(from)}): on the clipboard`);
     this.images.text(); // a picture still on its way either way is out of date
     this.lastSync.received = text;
-    this.seen = text; // so instant mode doesn't publish it back
-    if ((await this._readText()) !== text) this.clipboard.writeText(text);
+    const landed = await this._putText(text);
+    if (landed === text) console.log(`[clip] text from ${name} (${text.length} characters, by ${this._name(from)}): on the clipboard`);
     this._remember('in', text, name);
+    if (landed !== text) this.lastSync.sent = landed; // the old text still there is not a new copy
     this.onChange();
   }
 
@@ -335,14 +338,17 @@ class Clip {
     const h = this.history[index];
     if (!h) return;
     if (h.image) return void this.images.copy(h, h.dir).catch((e) => console.error('[clip] picture not copied:', e.message));
-    this.clipboard.writeText(h.text);
-    this.seen = h.text;
     if (h.dir === 'out') this.lastSync.sent = null;
+    this._putText(h.text).then((landed) => { if (landed !== h.text) this.lastSync.sent = landed; });
   }
 
   clearHistory() {
-    this.history = [];
+    this.history = Recent.clear(this.history); // pinned ones stay
     this.onChange();
+  }
+
+  pinHistory(index, on) {
+    if (Recent.pin(this.history, index, on)) this.onChange();
   }
 
   get view() {

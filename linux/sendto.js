@@ -24,6 +24,8 @@ const HOME = os.homedir();
 const DATA = process.env.XDG_DATA_HOME || path.join(HOME, '.local', 'share');
 const CONFIG = process.env.XDG_CONFIG_HOME || path.join(HOME, '.config');
 const UCA_ID = 'twindesk-send-files';
+const QR = 'qr'; // --send-to=qr: Share by QR code's window, sharing them
+const QR_LABEL = 'Share by QR code (TwinDesk)';
 const SHARE = '--td share';
 const SHARE_LABEL = 'Share folder (TwinDesk)';
 const OLD_SHARE_LABELS = ['Share with phone (TwinDesk)']; // its name before shared folders: its scripts go
@@ -97,6 +99,18 @@ class SendTo {
     const list = (Array.isArray(peers) ? peers : peers ? [{ id: '', name: peers }] : [])
       .map((p) => ({ id: String(p.id || '').replace(/[^A-Za-z0-9._-]/g, ''), name: String(p.name || '').replace(/[/\\\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 80) }))
       .filter((p) => p.name);
+    // One entry per device: two computers can share a name (or clean up to the same one), and in
+    // the Scripts menus the file name is the label, so a name already taken gets a number — else
+    // the later script overwrites the earlier and sends to the wrong device, and the other file
+    // managers show two identical labels. Case alone doesn't tell them apart either (a
+    // case-insensitive file system would keep one script), as on Windows (windows/sendto.js).
+    const taken = new Set();
+    for (const p of list) {
+      let name = p.name;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = p.name + ' (' + n + ')';
+      p.name = name;
+      taken.add(name.toLowerCase());
+    }
     if (!this.shared) { this.shared = true; this._share(); }
     const key = list.map((p) => p.id + '=' + p.name).join('|');
     if (key === this.key) return;
@@ -105,6 +119,8 @@ class SendTo {
       ...p, label: 'Send to ' + p.name + ' (TwinDesk)', n: i,
       exec: launcher().map(desk).join(' ') + ' ' + ARG + (p.id ? ' ' + TO + p.id : '') + ' %F',
     }));
+    // And Share by QR code, paired or not: for a device without TwinDesk (shared/qrshare-host.js).
+    entries.push({ id: QR, name: 'a device without TwinDesk', label: QR_LABEL, n: entries.length, exec: launcher().map(desk).join(' ') + ' ' + ARG + ' ' + TO + QR + ' %F' });
     try {
       // Scripts menus: the file name is the label.
       for (const [dir, cmd] of [[path.join(DATA, 'nautilus', 'scripts'), 'nautilus'], [path.join(CONFIG, 'caja', 'scripts'), 'caja']]) {
@@ -210,6 +226,7 @@ class SendTo {
       && !skip.has(path.resolve(a)) && fs.existsSync(a)).slice(0, 1000);
     if (!paths.length) return true;
     const toArg = list.find((a) => typeof a === 'string' && a.startsWith(TO));
+    if (toArg === TO + QR) { require('../shared/qrshare-host.js').queue(paths); return true; }
     const to = toArg && this.bus ? toArg.slice(TO.length) : null;
     if (!(to ? this.bus.connectedIds().includes(to) : this.link.status.state === 'connected')) {
       this.pending = { paths, until: Date.now() + 30000, to }; // sent once the link is up

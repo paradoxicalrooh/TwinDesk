@@ -85,26 +85,49 @@ class DragIn {
       return;
     }
     if (!this.getSettings().files.acceptDrops) return fail();
-    const items = Array.isArray(m.items) ? m.items : [];
+    let items = Array.isArray(m.items) ? m.items : [];
     const list = Array.isArray(m.list) ? m.list : [];
     const dirs = Array.isArray(m.dirs) ? m.dirs : [];
     if (!items.length || items.length > MAX_FILES || list.length > MAX_FILES || dirs.length > MAX_FILES) return fail();
     const names = new Set();
+    // This Mac's disk takes names that differ only by case, or by how an accent is written,
+    // for one file: a Linux drag holding both would have the second overwrite the first in
+    // the temp tree. Every path (and each folder above it) is checked folded, as
+    // shared/foldershare.js folds a name; the same path again (a folder in items and dirs)
+    // is the one file, not a clash.
+    const folded = new Map(); // folded path -> the path as sent
+    const clash = (rel) => {
+      const parts = rel.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const at = parts.slice(0, i).join('/');
+        const key = at.normalize('NFC').toLowerCase();
+        const was = folded.get(key);
+        if (was !== undefined && was !== at) return true;
+        folded.set(key, at);
+      }
+      return false;
+    };
     for (const it of items) {
       const p = splitRel(it && it.name);
-      if (!p || p.length !== 1 || names.has(it.name)) return fail();
+      if (!p || p.length !== 1 || names.has(it.name) || clash(it.name)) return fail();
       names.add(it.name);
     }
     const files = new Map(); // rel -> {size, state: 'waiting'|'here'|'failed', id}
     for (const f of list) {
       const p = splitRel(f && f.rel);
       const size = Number(f && f.size);
-      if (!p || !names.has(p[0]) || files.has(f.rel) || !(size >= 0) || size > P.FILE_MAX_BYTES) return fail();
+      if (!p || !names.has(p[0]) || files.has(f.rel) || clash(f.rel) || !(size >= 0) || size > P.FILE_MAX_BYTES) return fail();
       files.set(f.rel, { size, state: 'waiting', id: null });
     }
+    // A file item with nothing of its own in the list (a link or a file too big, left out over there) goes, or it
+    // would show up as a file that was never written; with none left, or with files nested under it, the drag is refused.
+    const nested = new Set([...files.keys()].filter((rel) => rel.includes('/')).map((rel) => rel.split('/')[0]));
+    if (items.some((it) => !it.dir && nested.has(it.name))) return fail();
+    items = items.filter((it) => it.dir || files.has(it.name));
+    if (!items.length) return fail();
     for (const r of dirs) {
       const p = splitRel(r);
-      if (!p || !names.has(p[0])) return fail();
+      if (!p || !names.has(p[0]) || clash(r)) return fail();
     }
     const id = m.drag;
     const root = path.join(ROOT, crypto.createHash('sha1').update(id).digest('hex').slice(0, 12));

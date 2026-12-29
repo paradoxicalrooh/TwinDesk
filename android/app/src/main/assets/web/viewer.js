@@ -33,7 +33,7 @@
   const TD = window.TD;
   const lang = typeof TD.lang === 'function' ? TD.lang() : 'en';
   document.documentElement.lang = lang;
-  document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
+  document.documentElement.dir = lang === 'he' || lang === 'ar' || lang === 'fa' ? 'rtl' : 'ltr';
   const t = (text, vars = {}) => (typeof TD.tr === 'function' ? TD.tr(text, JSON.stringify(vars))
     : text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)));
   const send = (m) => TD.send(JSON.stringify(m));
@@ -305,6 +305,22 @@
       for (const c of queue) await my.addIceCandidate(c).catch(() => {});
       if (my !== pc) return;
       pending = null;
+      if (typeof RTCRtpReceiver !== 'undefined' && RTCRtpReceiver.getCapabilities) {
+        const caps = RTCRtpReceiver.getCapabilities('video');
+        if (caps && Array.isArray(caps.codecs)) {
+          const h264 = caps.codecs.filter((c) => c.mimeType && c.mimeType.toLowerCase() === 'video/h264');
+          const rest = caps.codecs.filter((c) => !c.mimeType || c.mimeType.toLowerCase() !== 'video/h264');
+          if (h264.length) {
+            const trs = my.getTransceivers ? my.getTransceivers() : [];
+            for (let i = 0; i < trs.length; i++) {
+              const tr = trs[i];
+              if (tr.receiver && tr.receiver.track && tr.receiver.track.kind === 'video' && typeof tr.setCodecPreferences === 'function') {
+                try { tr.setCodecPreferences(h264.concat(rest)); } catch (_) {}
+              }
+            }
+          }
+        }
+      }
       await my.setLocalDescription(await my.createAnswer());
       if (my !== pc) return;
       send({ t: 'rtc.answer', session: msg.session, sdp: my.localDescription.sdp });
@@ -1038,7 +1054,9 @@
     if (!keyCode(e) || e.keyCode === 229 || e.isComposing) return; // composing on the soft keyboard: see 'input'
     e.preventDefault();
     keyHeld.add(keyCode(e));
-    send({ t: 'in.kd', code: keyCode(e) });
+    // mods: the modifiers down here, so the computer lets go of one whose key-up never came (a stuck
+    // Shift typed symbols for digits and made Enter Shift+Enter).
+    send({ t: 'in.kd', code: keyCode(e), mods: (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) });
   });
   window.addEventListener('keyup', (e) => {
     if (!keyCode(e) || e.keyCode === 229 || e.isComposing) return;
@@ -1062,8 +1080,8 @@
     return null;
   }
   function tap(code, shift) {
-    if (shift) send({ t: 'in.kd', code: 'ShiftLeft' });
-    send({ t: 'in.kd', code });
+    if (shift) send({ t: 'in.kd', code: 'ShiftLeft', mods: 1 });
+    send({ t: 'in.kd', code, mods: shift ? 1 : 0 });
     send({ t: 'in.ku', code });
     if (shift) send({ t: 'in.ku', code: 'ShiftLeft' });
   }

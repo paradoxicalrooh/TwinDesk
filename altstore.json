@@ -4,8 +4,8 @@
   "subtitle": "Your iPhone and computers, working as one desk.",
   "description": "The official TwinDesk source. TwinDesk connects an iPhone or iPad to a Mac, Windows or Linux computer: its screen, files, clipboard, notifications, sound, camera and remote control, over Wi-Fi, USB or Bluetooth. Free and open source, no account.",
   "iconURL": "https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/ios/TwinDesk/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
-  "headerURL": "https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/.github/assets/v30-banner.jpg",
-  "website": "https://twin-desk.vercel.app",
+  "headerURL": "https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/.github/assets/v35-banner.jpg",
+  "website": "https://twindesk.org",
   "tintColor": "#5E5CE6",
   "featuredApps": [
     "com.twindesk.ios"
@@ -29,6 +29,60 @@
         "https://raw.githubusercontent.com/InukaAsith/TwinDesk/main/.github/assets/ios/screen-6.jpg"
       ],
       "versions": [
+        {
+          "version": "3.6.4",
+          "buildVersion": "230",
+          "date": "2026-12-29",
+          "localizedDescription": "Unlock the computer from Home, the Remote and its screen with a button. A new logo and icons, and Korean. Home changes smoothly as a computer connects or goes, and as the app opens. Disconnect lasts until someone connects again.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.4/TwinDesk.ipa",
+          "size": 7233009,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "3.6.3",
+          "buildVersion": "226",
+          "date": "2026-12-28",
+          "localizedDescription": "Flick: files leave and come in with the edge glowing and the screen bending, as on the computer, under any of the Flick plugin's animations. iPhone Duo: open, TwinDesk fills the inner screen. Received pictures and videos are saved to Photos. Home and Quick Settings appear smoothly as a computer connects, plugins can be tabs of their own (General › Modules), an iPhone's notifications, calls and music on the computer over Bluetooth, and new icons.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.6.3/TwinDesk.ipa",
+          "size": 7245358,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "3.5.1",
+          "buildVersion": "177",
+          "date": "2026-12-26",
+          "localizedDescription": "A new look with glass icons, Home cards that come and go with what is happening, and French and Indonesian. On an iPad, the computer's controls on Home are no longer cut off.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.5.1/TwinDesk.ipa",
+          "size": 6294852,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "3.4.2",
+          "buildVersion": "163",
+          "date": "2026-12-25",
+          "localizedDescription": "The computer's virtual desktops in the Deck: switch, or drag a window onto one. The gamepad can be a DualShock 4, with its touchpad and gyro.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.4.2/TwinDesk.ipa",
+          "size": 5762227,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "3.4.1",
+          "buildVersion": "159",
+          "date": "2026-12-24",
+          "localizedDescription": "A Home page of cards you arrange, with a layout for each kind of device; TwinDesk Drive and synced folders; the computer's apps on your iPhone or iPad; Polish, Punjabi and Italian.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.4.1/TwinDesk.ipa",
+          "size": 5708407,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "3.3.5",
+          "buildVersion": "132",
+          "date": "2026-12-15",
+          "localizedDescription": "An expired TwinDesk comes back from the computer in one click, with every app it installed; Traditional Chinese; disconnect alerts; KDE clipboard and Linux fixes.",
+          "downloadURL": "https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.5/TwinDesk.ipa",
+          "size": 4517062,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "3.3.4",
           "buildVersion": "126",
@@ -62,11 +116,13 @@
         "privacy": {
           "NSLocalNetworkUsageDescription": "TwinDesk finds your computers on this network and connects to them.",
           "NSBluetoothAlwaysUsageDescription": "TwinDesk keeps a Bluetooth link to your computer, so its notifications reach you in the background and the session goes on away from Wi-Fi.",
-          "NSLocationWhenInUseUsageDescription": "TwinDesk uses your rough location (no GPS) only to stay connected to your computer while it isn't on screen. It never stores or sends where you are.",
-          "NSLocationAlwaysAndWhenInUseUsageDescription": "TwinDesk uses your rough location (no GPS) only to stay connected to your computer while it isn't on screen. It never stores or sends where you are.",
+          "NSLocationWhenInUseUsageDescription": "TwinDesk uses your rough location (no GPS) only to stay connected to your computer while it isn’t on screen. It never stores or sends where you are.",
+          "NSLocationAlwaysAndWhenInUseUsageDescription": "TwinDesk uses your rough location (no GPS) only to stay connected to your computer while it isn’t on screen. It never stores or sends where you are.",
           "NSPhotoLibraryUsageDescription": "Send photos and videos to your computer, and let it show and save them (Photos on the computer, while you have it on).",
           "NSCameraUsageDescription": "Use this camera on your computer (its Camera tab and virtual camera), while you let it.",
-          "NSMicrophoneUsageDescription": "Send this microphone's sound to your computer, while you let it."
+          "NSMicrophoneUsageDescription": "Send this microphone’s sound to your computer, while you let it.",
+          "NSFaceIDUsageDescription": "Confirm it’s you before restarting, shutting down or unlocking a computer of your mesh, or answering a pairing.",
+          "NSPhotoLibraryAddUsageDescription": "To save screenshots of the computer's screen."
         }
       }
     }

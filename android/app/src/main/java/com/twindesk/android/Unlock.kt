@@ -72,10 +72,19 @@ class Unlock(core: Core) : Feature(core) {
     val state: State? get() = states[hostId]
     val connected: Boolean get() = hostId.isNotEmpty() && core.link.connected
     fun stateOf(id: String): State? = states[id]
+    // This phone still holds the key the connected computer knows (gone with a new fingerprint). Looked up once per key and state.
+    private var keySeen: Pair<State, Boolean>? = null
+    fun keyHere(): Boolean {
+        val s = state ?: return false
+        keySeen?.let { if (it.first === s) return it.second }
+        return hasKey(s.key).also { keySeen = s to it }
+    }
+
+    fun canUnlockHost(): Boolean = state?.let { it.locked && on && keyHere() } == true
 
     var on: Boolean
         get() = core.store.flag("unlock", false)
-        set(v) { core.store.setFlag("unlock", v); if (!v) { pending = null; dismiss() }; said.clear(); hi(hostId); core.changed() }
+        set(v) { core.store.setFlag("unlock", v); if (!v) { pending = null; dismiss() }; said.clear(); hi(hostId); core.remote.pushUnlock(); core.changed() }
 
     // Whether this phone can do it at all: a strong biometric and a screen lock.
     fun supported(): Boolean = runCatching {
@@ -124,7 +133,7 @@ class Unlock(core: Core) : Feature(core) {
                 val s = State(m.optBoolean("on"), m.optBoolean("set"), m.optBoolean("locked"), m.optString("name").take(64), m.optString("key"), m.optString("off").take(120))
                 states[host] = s
                 // The key the computer knows is gone here (a new fingerprint): say so once.
-                if (s.set && !hasKey(s.key)) note = tr("Add this phone again on {name}: its key is gone (a new fingerprint?)", "name" to shown(host))
+                if (s.set && !hasKey(s.key)) note = tr("Key lost. Add this phone again on {name}.", "name" to shown(host))
                 if (host == hostId && on && s.on && s.set && s.locked && was?.locked != true && !MainActivity.shown) notifyLocked()
                 if (host == hostId && !s.locked) dismiss()
                 core.changed()
@@ -135,7 +144,8 @@ class Unlock(core: Core) : Feature(core) {
                 if (System.currentTimeMillis() < (quietUntil[host] ?: 0L)) return no(host, nonce, "busy")
                 if (pending != null) return no(host, nonce, "busy") // one prompt at a time
                 pending = Pending(host, nonce, false, m.optString("user").take(64), nonce, m.optString("wrapped").take(1000), "", m.optString("why"))
-                if (!MainActivity.shown) notifyAsk() // tapped, TwinDesk opens and the prompt with it
+                if (!MainActivity.shown && !core.remote.active && !core.screen.viewing) notifyAsk() // tapped, TwinDesk opens and the prompt with it
+                core.remote.pushUnlock()
                 core.changed()
             }
             ENROLL -> {
@@ -161,15 +171,16 @@ class Unlock(core: Core) : Feature(core) {
             }
             DONE -> {
                 note = if (m.optBoolean("ok")) tr("Unlocked {name}", "name" to shown(host)) else tr("{name} wasn’t unlocked: {why}", "name" to shown(host), "why" to tr(m.optString("why")))
+                core.remote.pushUnlock()
                 core.changed()
             }
             END -> {
                 val p = pending
-                if (p != null && p.host == host && p.nonce == m.optString("nonce") && !p.enroll) { pending = null; cancel?.cancel(); dismiss(); core.changed() }
+                if (p != null && p.host == host && p.nonce == m.optString("nonce") && !p.enroll) { pending = null; cancel?.cancel(); dismiss(); core.remote.pushUnlock(); core.changed() }
             }
             FORGET -> {
                 val key = m.optString("key")
-                if (key.isNotEmpty() && key == keyFor(host)) { delete(key); prefs.edit().remove("host.$host").apply(); core.changed() }
+                if (key.isNotEmpty() && key == keyFor(host)) { delete(key); prefs.edit().remove("host.$host").apply(); core.remote.pushUnlock(); core.changed() }
             }
         }
         return true
@@ -231,7 +242,7 @@ class Unlock(core: Core) : Feature(core) {
             sig = Signature.getInstance("SHA256withECDSA").apply { initSign(privateKey(keyId) ?: throw IllegalStateException("no key")) }
         } catch (e: Exception) {
             if (p.enroll) { send(p.host, JSONObject().put("t", NO).put("rid", p.id).put("why", tr("This phone couldn’t make a key"))); staged.remove(p.host)?.let { delete(it) } }
-            else { note = tr("Add this phone again on {name}: its key is gone (a new fingerprint?)", "name" to shown(p.host)); no(p.host, p.nonce, "gone") }
+            else { note = tr("Key lost. Add this phone again on {name}.", "name" to shown(p.host)); no(p.host, p.nonce, "gone") }
             pending = null
             core.changed()
             return

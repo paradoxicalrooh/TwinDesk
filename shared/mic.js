@@ -12,13 +12,15 @@
 // Its WebRTC runs in a hidden window (mic.html), closed while both ways are off.
 //
 // opts: link (Windows/Linux peer.js or the mesh facade) | server (the Mac's), cfg() → settings.audio,
-//       onChange(), platform ('mac'|'win'|'linux'), askMic?() → Promise<bool> (macOS permission).
+//       onChange(), platform ('mac'|'win'|'linux'), askMic?() → Promise<bool> (macOS permission),
+//       meshHub? (Multi-device: where a live microphone stays, and 'mic-leave' when it follows).
 'use strict';
 
 const path = require('path');
 const { BrowserWindow, ipcMain } = require('electron');
 const { execFile } = require('child_process');
 const P = require('./protocol.js');
+const OnePort = require('./oneport.js');
 
 const T = P.T;
 const CABLE = /CABLE Input|VB-Audio|BlackHole|Loopback Audio|Soundflower|Virtual Cable/i;
@@ -33,7 +35,7 @@ function transportOf(opts) {
       connected: () => !!(l.status && l.status.state === 'connected'),
       welcome: (fn) => l.on('welcome', fn),
       closed: (fn) => l.on('closed', fn),
-      ice: () => { const c = l.hosting && l.server && l.server.current; return (c && c.ice) || null; },
+      ice: () => { const c = l.hosting && l.server && l.server.current; return (c && c.ice) || OnePort.of(l); },
     };
   }
   const s = opts.server;
@@ -43,7 +45,7 @@ function transportOf(opts) {
     connected: () => !!s.current,
     welcome: (fn) => s.on('client', fn),
     closed: (fn) => s.on('closed', () => { if (!s.current) fn(); }),
-    ice: () => (s.current && s.current.ice) || null,
+    ice: () => (s.current && s.current.ice) || OnePort.of(s),
   };
 }
 
@@ -60,7 +62,7 @@ class Mic {
     this.sending = null; // {session} while our microphone goes over
     this.counter = 0;
     this.modules = []; // Linux: the pactl modules we loaded
-    this.status = { sending: false, receiving: false, error: '', into: '', inputs: [], outputs: [] };
+    this.status = { sending: false, receiving: false, error: '', into: '', outError: '', inputs: [], outputs: [] };
 
     this.tx.welcome(() => { this.peerAccepts = false; this.apply(true); });
     this.tx.closed(() => { this.peerAccepts = false; this._stopSend(false); this._toWin({ t: 'stop-recv' }); this.apply(); this._syncMicSticky(); });
@@ -80,7 +82,7 @@ class Mic {
     this._onState = (e, s) => {
       if (!this._ours(e) || !s) return;
       const list = (v) => (Array.isArray(v) ? v.slice(0, 40).map((d) => ({ id: String(d.id || '').slice(0, 200), label: String(d.label || '').slice(0, 200) })) : []);
-      Object.assign(this.status, { sending: !!s.sending, receiving: !!s.receiving, error: String(s.error || '').slice(0, 300), into: String(s.into || '').slice(0, 200), inputs: list(s.inputs), outputs: list(s.outputs) });
+      Object.assign(this.status, { sending: !!s.sending, receiving: !!s.receiving, error: String(s.error || '').slice(0, 300), into: String(s.into || '').slice(0, 200), outError: String(s.outError || '').slice(0, 300), inputs: list(s.inputs), outputs: list(s.outputs) });
       this._syncMicSticky();
       this.onChange();
     };
@@ -92,6 +94,10 @@ class Mic {
     ipcMain.on('mic-out', this._onOut);
     ipcMain.on('mic-state', this._onState);
     ipcMain.on('mic-ready', this._onReady);
+    // Multi-device, follow on (hub setInputPeer): the route is about to move, so the device it leaves
+    // hears mic.stop now, while it is still the one connected, and nothing plays twice.
+    this._onLeave = () => { this._stopSend(true); this._toWin({ t: 'stop-recv' }); };
+    if (this.meshHub && this.meshHub.on) this.meshHub.on('mic-leave', this._onLeave);
     this.apply(true);
   }
 
@@ -202,11 +208,12 @@ class Mic {
     this.win = null;
     this.ready = false;
     this.queue = [];
-    Object.assign(this.status, { sending: false, receiving: false, into: '' });
+    Object.assign(this.status, { sending: false, receiving: false, into: '', outError: '' });
   }
 
   // Quit: everything stops, the Linux microphone goes.
   async shutdown() {
+    if (this.meshHub && this.meshHub.off) this.meshHub.off('mic-leave', this._onLeave);
     this._stopSend(true);
     this._close();
     if (this.modules.length) await this._linuxMic(false);

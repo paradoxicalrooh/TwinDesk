@@ -40,7 +40,7 @@ const P = require('../../shared/protocol.js');
 
 // hub: the mesh hub (hub.js) for the pooled features; mesh: the shared/mesh.js registry; selfName():
 // this Mac's name, sent with its notifications; consent: shared/consent.js, each device's own two-way switches.
-function startServices({ server, getSettings, pushState, onHelperReady, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
+function startServices({ server, getSettings, pushState, shown = () => true, onHelperReady, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
   const s = getSettings;
   server.setMaxListeners(50); // one 'client'/'closed' listener per feature
   const helper = new Helper();
@@ -77,15 +77,18 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     sendTo: (pid, paths) => { const u = fileSend && fileSend.unit(pid); if (!u) return false; u.send(paths); return true; },
     nameOf: (pid) => { const x = meshHub.sessions.get(pid); return x ? x.displayName() : pid; },
   });
+  // The queue of files, both ways (File Sharing › Transfers, shared/transfers.js).
+  const transfers = require('../../shared/transfers.js').setup({ data: require('electron').app.getPath('userData'), shell: require('electron').shell, onChange: pushState, shown });
   const drop = new DropSet({
-    hub: meshHub, server, make: (peer, id) => new Drop({ server: peer, helper, displays, getSettings: s, accepts: consent ? () => consent.get(id, 'files', 'in') : null, relayDir: (to, batch) => filesRelay.dir(id, to, batch) }),
+    hub: meshHub, server, make: (peer, id) => new Drop({ server: peer, helper, displays, getSettings: s, accepts: consent ? () => consent.get(id, 'files', 'in') : null, relayDir: (to, batch) => filesRelay.dir(id, to, batch), tx: transfers.tx, partials: transfers.partials }),
     partner: () => (kvm && kvm.mode === 'driven' ? kvm.partner : null),
   });
   // Sending: a FileSend per device (sendset.js), so a crossing mid-send doesn't stop it.
   fileSend = new SendSet({
-    hub: meshHub, server, FileSend, getSettings: s, outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'),
+    hub: meshHub, server, FileSend, getSettings: s, outboxFile: require('path').join(require('electron').app.getPath('userData'), 'outbox.json'), tx: transfers.tx,
     partner: () => (kvm && kvm.mode === 'driving' ? kvm.partner : null),
   });
+  const fileQueue = transfers.list(fileSend, () => drop.units);
   // Each viewer's own picture, including one that is not the shared pointer's display.
   // The bus hears every device; a phone that is not the selected computer can still switch
   // the desktop on the display it is being shown.
@@ -248,6 +251,23 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   meshHub.bus.onPeer('welcome', appsUnit);
   for (const x of meshHub.sessions.list()) if (x.connected) appsUnit(x.id);
   const notifs = new Notifs({ bus: meshHub.bus, mesh, helper, getSettings: s, consent, saveSettings: () => store.saveSettings(s()), selfName });
+  // An iPhone's own notifications, incoming calls, now-playing and battery over Bluetooth (ANCS, no app
+  // on the phone; shared/ancsmanager.js). The Mac has no central-role scan for phones, so the manager
+  // runs with a placeholder address and Ancs.swift finds an already-connected iPhone itself
+  // (retrieveConnectedPeripherals, no scanning). ancs.ready/closed give the real link state. Off by default.
+  const ancs = new (require('../../shared/ancsmanager.js').Ancs)({
+    helper, getSettings: s,
+    sinks: {
+      notif: (item) => notifs.showPhone(item, 'iPhone'),
+      call: () => ancsCalls.ring(),
+    },
+    onChange: pushState,
+    selfRetry: true, // Ancs.swift
+    save: (dev) => { const was = s().ancs.dev; if (was && was.addr === dev.addr && was.name === dev.name) return; s().ancs.dev = dev; store.saveSettings(s()); },
+  });
+  // Its calls in the call window: who, Answer and Decline (shared/ancscall.js).
+  const ancsCalls = new (require('../../shared/ancscall.js').AncsCalls)({ ancs, show: (h) => require('../../shared/callwin.js').update(h, { corner: 'top', open: () => {}, getLanguage: () => s().ui.language || 'en' }), close: () => require('../../shared/callwin.js').close() });
+  ancs.setDevice('00000000-0000-0000-0000-000000000000'); // placeholder: Ancs.swift self-discovers the iPhone
   // History › Keep history: the clipboard's and notifications' history kept, encrypted (shared/histkeeper.js).
   const history = new (require('../../shared/histkeeper.js').HistoryKeeper)({ dir: require('electron').app.getPath('userData'), clip: clipboard, notifs, changed: pushState });
   // Copy and paste files with the shortcuts, with every device (shared/fclip-mesh.js): a paste another
@@ -267,6 +287,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
     all: ['applySettings', 'shutdown'],
   });
   Object.defineProperty(appSend, 'moved', { get: () => ({ size: appSend.units.reduce((n, u) => n + u.moved.size, 0) }) });
+  appSend.ownApps = async () => { const u = appSend.selected || appSend.units[0]; return u ? u.ownApps() : []; };
   appSend.unit = (pid) => (pid && appSend.byId.get(pid)) || null;
   const sendUnit = (pid) => appSend.ensure(pid, () => {
     const p = new ScopedPhonePeer(meshHub, meshHub.server, null);
@@ -323,7 +344,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, hub: mes
   return {
     ownSound,
     setSshAlias: (fn) => { sshAlias = fn; },
-    helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, filesRelay, smb, apps, sshClient, audio, audioPeer, pcView, pcApps, hub, fileSend, notifs, history, fileClip, wake, appSend, updateAwake,
+    helper, displays, stream, input, spaces, spaceLook, desktopRefresh, clipboard, kvm, terminal, drop, filesRelay, smb, apps, sshClient, audio, audioPeer, pcView, pcApps, hub, fileSend, fileQueue, notifs, history, fileClip, wake, appSend, updateAwake, ancs,
     shutdown() {
       pcView.shutdown();
       pcApps.shutdown();

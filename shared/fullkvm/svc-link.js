@@ -23,6 +23,7 @@ const { EventEmitter } = require('events');
 const KVM = new Set(['ping', 'keepalive', 'kvmConfig', 'screens', 'capture', 'place', 'armReturn', 'inject', 'pen', 'touch', 'releaseAll', 'watchRelease', 'moveTo', 'info',
   'dragCross', 'dragHold', 'unswallow', // Windows: file drags our helper's strip catches (shared/fullkvm/route.js); _write sends nothing else
   'serviceLog', // Debug (docs/debug.md): a piece of the service's own log, which only it may read; it answers itself
+  'crossAnim', // Windows: a plugin's crossing animation (shared/crossanim.js), drawn by the agent
   'caps', // Windows: Caps Lock and Num Lock (shared/capsync.js) by the agent, on the lock and login screens too
   'unlockInfo', 'unlockReach', 'unlockChallenge', 'unlockSign', 'unlockNo']); // Biometric unlock (shared/fullkvm/unlock-host.js): the service answers these itself
 const RETRY_MS = 2000;
@@ -42,6 +43,7 @@ class SvcLink extends EventEmitter {
     this.sock = null;
     this.ready = false; // connected, and its helper said ready
     this.backend = '';
+    this.serviceVersion = '';
     this.buf = '';
     this.nextId = 1;
     this.pending = new Map();
@@ -99,6 +101,7 @@ class SvcLink extends EventEmitter {
       const was = this.ready;
       this.ready = false;
       this.backend = '';
+      this.serviceVersion = '';
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Full KVM service gone')); }
       this.pending.clear();
       if (was) this.emit('exit', 1);
@@ -134,6 +137,8 @@ class SvcLink extends EventEmitter {
         this.backend = msg.backend || '';
         this.error = '';
         this.emit('ready');
+      } else if (msg.event === 'serviceVersion') {
+        this.serviceVersion = typeof msg.version === 'string' ? msg.version : '';
       } else if (msg.event) {
         this.emit('event', msg.event, msg);
       } else if (this.pending.has(msg.id)) {

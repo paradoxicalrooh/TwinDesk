@@ -28,6 +28,7 @@ const run = (cmd, args, timeout = 8000) => new Promise((resolve, reject) => {
   cp.execFile(cmd, args, { timeout, shell: false }, (err, out) => (err ? reject(err) : resolve(String(out || ''))));
 });
 const CACHE_MS = 60000;
+const CAPS_MS = 5000; // a tool installed meanwhile is found then
 const os = require('os');
 let cpuWas = null;
 
@@ -76,11 +77,14 @@ function sys(platform, { helper, press }) {
   const X11 = linux && process.env.XDG_SESSION_TYPE !== 'wayland' && !!process.env.DISPLAY;
   let appCache = null;
   let appAt = 0;
+  let capsWas = null, capsPath, capsAt = 0;
 
   const api = {
     platform,
     // What this computer can do, for the editor and the device (sub-steps are checked when run).
+    // Linux looks for the tools on disk, two thirds of building the window's state: its answer is kept for CAPS_MS.
     caps() {
+      if (linux && capsWas && capsPath === process.env.PATH && Date.now() - capsAt < CAPS_MS) return { ...capsWas };
       const c = { audio: true, outputs: true, mic: true, mixer: platform !== 'mac', spotify: true, spotifyModes: platform !== 'mac', bt: true, bright: true, win: true, windows: !linux || X11, darkmode: true, dnd: platform !== 'mac', screenoff: !linux, perf: true, temp: platform === 'mac' || (linux && thermal().length > 0) };
       if (linux) {
         c.audio = c.outputs = c.mic = c.mixer = which('pactl');
@@ -88,6 +92,7 @@ function sys(platform, { helper, press }) {
         c.bt = which('bluetoothctl');
         c.bright = which('brightnessctl');
         c.darkmode = c.dnd = which('gsettings');
+        [capsWas, capsPath, capsAt] = [{ ...c }, process.env.PATH, Date.now()];
       }
       return c;
     },
@@ -221,6 +226,39 @@ function sys(platform, { helper, press }) {
       if (!a.wid) throw new Error('No window in front');
       return H('winFrame', a);
     },
+    // The virtual desktops, asked only while something shows them: which there are, which is shown, the windows on the
+    // others (Windows). display: a Mac's displays each have their own. can: what else can be done with them here.
+    async desks() {
+      if (platform === 'win') { const r = await H('deckDesks'); return { desks: r.desks || [], windows: r.windows || [], can: { add: true, move: true } }; }
+      if (platform !== 'mac') return { desks: [], windows: [], can: {} };
+      const l = await H('spacesLook'), ds = (l.displays || []).filter((d) => d.cgId);
+      if (l.error || (ds.length > 1 && !l.separate)) return { desks: [], windows: [], can: {} };
+      return { desks: ds.flatMap((d) => d.spaces.map((id) => ({ id: `${d.cgId}:${id}`, name: '', on: id === d.current, display: String(d.cgId) }))), windows: [], can: {} };
+    },
+    async deskGo(id) {
+      if (id === 'new' && platform === 'win') return void press(['MetaLeft', 'ControlLeft', 'KeyD']);
+      const { desks } = await this.desks(), to = desks.findIndex((d) => d.id === id);
+      if (to < 0) throw new Error('That desktop is gone');
+      if (desks[to].on) return undefined;
+      if (platform === 'win') { // its own keys, one desktop at a time
+        const n = to - desks.findIndex((d) => d.on);
+        for (let i = 0; i < Math.abs(n); i++) { if (i) await new Promise((r) => setTimeout(r, 140)); press(['MetaLeft', 'ControlLeft', n > 0 ? 'ArrowRight' : 'ArrowLeft']); }
+        return undefined;
+      }
+      const [on, spaceId] = id.split(':'), mine = desks.filter((d) => d.display === on), token = `deck${Date.now()}`;
+      try {
+        await H('spacesSwitch', { displayId: Number(on), spaceId, index: mine.indexOf(desks[to]), count: mine.length, token });
+        await H('spacesCommit', { token });
+      } catch (e) {
+        await H('spacesAbort', { token }).catch(() => {});
+        throw new Error('macOS didn’t change the desktop', { cause: e });
+      }
+      return undefined;
+    },
+    async deskMove(wid, id) {
+      if (platform !== 'win') throw new Error('Not on this computer');
+      await H('deckDeskMove', { wid, desk: id });
+    },
     winOp(wid, op) {
       if (!linux) return H('deckWinOp', { wid: wid || 0, op });
       const cmd = { min: 'winMin', restore: 'winRaise', close: 'winClose' }[op];
@@ -333,4 +371,4 @@ function sys(platform, { helper, press }) {
   return api;
 }
 
-module.exports = { sys, KEYS };
+module.exports = { sys, KEYS, linuxTemp };

@@ -62,6 +62,7 @@ class FolderShare extends EventEmitter {
     this.server = null;
     this.port = 0;
     this.token = crypto.randomBytes(16).toString('hex');
+    this.live = new Set(); // {rel, root, res}: files streaming to or from the phone now (_cut ends them)
     this.serveError = '';
     this.timer = setInterval(() => this._watch(), 5000);
   }
@@ -86,9 +87,10 @@ class FolderShare extends EventEmitter {
     const extra = this._extra();
     if (!extra.length) return null;
     const out = this.settings.shareServe ? [{ name: path.basename(this.folder) || 'Folder', path: this.folder }] : [];
+    const key = (n) => n.normalize('NFC').toLowerCase(); // an accent written the other way is the same name
     for (const f of extra) {
       let n = f.name, i = 2;
-      while (out.some((x) => x.name.toLowerCase() === n.toLowerCase())) n = `${f.name} ${i++}`;
+      while (out.some((x) => key(x.name) === key(n))) n = `${f.name} ${i++}`;
       out.push({ name: n, path: f.path });
     }
     return out;
@@ -268,6 +270,7 @@ class FolderShare extends EventEmitter {
 
   // Tell the phone (again): on with where, or off.
   async host() {
+    this._cut();
     const ctx = this._ctx();
     const want = !!(this.serving && ctx);
     if (!want) {
@@ -297,7 +300,10 @@ class FolderShare extends EventEmitter {
 
   _serve(on) {
     if (!on) {
-      if (this.server) this.server.close();
+      // close() only refuses new connections: a file already streaming would carry on to the end.
+      for (const l of this.live) l.res.destroy();
+      this.live.clear();
+      if (this.server) { this.server.close(); this.server.closeAllConnections(); }
       this.server = null;
       this.port = 0;
       return Promise.resolve();
@@ -330,12 +336,30 @@ class FolderShare extends EventEmitter {
     return !!ctx && !!a && a === String(ctx.address || '').replace(/^::ffff:/, '');
   }
 
+  _track(rel, root, res) {
+    const l = { rel, root, res, cut: false };
+    this.live.add(l);
+    return l;
+  }
+
+  // Sharing changed (off, a folder no longer shared with this phone): what streams from a folder the
+  // phone may no longer reach stops now, not when it's done.
+  async _cut() {
+    for (const l of [...this.live]) {
+      const at = this.serving && this._ctx() ? await this._local(l.rel).catch(() => null) : null;
+      if (at && at.root === l.root) continue;
+      l.cut = true;
+      this.live.delete(l);
+      l.res.destroy();
+    }
+  }
+
   // A path the phone sent, inside the folder (null when it isn't). By its real path: a link inside
   // the folder that points out of it is outside. One that doesn't exist yet (a new file or
   // folder) goes by its parent's.
   // With shared folders (_roots): the first part is a folder's name; the top itself is {top: true}.
   // Returns {p, root} (root: the real folder it's in) or null.
-  async _local(rel) {
+  async _local(rel, { entry = false } = {}) {
     const fsp = fs.promises;
     let parts = String(rel || '').split('/').filter((p) => p && p !== '.');
     if (parts.some((p) => p === '..' || /[\u0000-\u001f\\]/.test(p))) return null;
@@ -352,6 +376,11 @@ class FolderShare extends EventEmitter {
     if (!root) return null;
     const inside = (p) => p === root || p.startsWith(root + path.sep);
     const p = path.join(root, ...parts);
+    // entry: the name itself (Delete, Rename), a link included, never what the link points to.
+    if (entry && parts.length) {
+      const parent = await fsp.realpath(path.dirname(p)).catch(() => null);
+      return parent && inside(parent) ? { p: path.join(parent, path.basename(p)), root } : null;
+    }
     const real = await fsp.realpath(p).catch((e) => (e.code === 'ENOENT' ? null : undefined));
     if (real === undefined) return null;
     if (real) return inside(real) ? { p: real, root } : null;
@@ -371,7 +400,8 @@ class FolderShare extends EventEmitter {
     if (!this._allowed(req.socket.remoteAddress)) return req.socket.destroy(); // kept alive from before the session moved
     const t = Buffer.from(String(token || '')), mine = Buffer.from(this.token);
     if (t.length !== mine.length || !crypto.timingSafeEqual(t, mine) || !this.serving) return done(404); // constant time
-    const at = await this._local(u.searchParams.get('p'));
+    const rel = u.searchParams.get('p');
+    const at = await this._local(rel, { entry: req.method === 'POST' && (op === 'delete' || op === 'rename') });
     if (!at) return done(400);
     const entry = (f, st) => ({ name: path.basename(f), dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: Math.floor(st.mtimeMs) });
     const fsp = fs.promises;
@@ -428,25 +458,46 @@ class FolderShare extends EventEmitter {
         if (req.method === 'HEAD' || !len) return res.end();
         const s = fs.createReadStream(p, { start, end });
         s.on('error', () => res.destroy());
-        res.on('close', () => s.destroy());
+        const l = this._track(rel, root, res);
+        res.on('close', () => { s.destroy(); this.live.delete(l); });
         return s.pipe(res);
       }
       case 'PUT file': {
+        // Onto a folder (the shared folder itself, or one inside it) there is no file to write:
+        // the part file would land beside it, outside the folder for the folder itself.
+        const st = await fsp.stat(p).catch(() => null);
+        if (st && st.isDirectory()) return done(409);
         const tmp = `${p}.twindesk-part`;
+        const l = this._track(rel, root, res);
         const ok = await new Promise((resolve) => {
           const out = fs.createWriteStream(tmp);
           out.on('error', () => resolve(false));
-          out.on('finish', () => resolve(true));
+          out.on('finish', () => resolve(!l.cut));
           req.on('aborted', () => { out.destroy(); resolve(false); });
+          res.on('close', () => { if (l.cut) { out.destroy(); resolve(false); } });
           req.pipe(out);
         });
-        if (!ok) { fs.rm(tmp, { force: true }, () => {}); return done(409); }
-        await fsp.rename(tmp, p);
+        this.live.delete(l);
+        if (!ok) { fs.rm(tmp, { force: true }, () => {}); return l.cut ? undefined : done(409); }
+        try {
+          await fsp.rename(tmp, p);
+          return done(201, JSON.stringify(entry(p, await fsp.stat(p))));
+        } catch {
+          await fsp.rm(tmp, { force: true }).catch(() => {}); // never leave the part file behind
+          return done(409);
+        }
+      }
+      case 'POST mkdir': {
+        // Already there (made on this computer since the phone listed the folder, or a file of
+        // that name the list never showed): a clash the phone can show, not a server error.
+        try {
+          await fsp.mkdir(p);
+        } catch (e) {
+          if (e.code === 'EEXIST') return done(409);
+          throw e;
+        }
         return done(201, JSON.stringify(entry(p, await fsp.stat(p))));
       }
-      case 'POST mkdir':
-        await fsp.mkdir(p);
-        return done(201, JSON.stringify(entry(p, await fsp.stat(p))));
       case 'POST delete':
         if (p === root) return done(403);
         await fsp.rm(p, { recursive: true, force: true });
@@ -455,9 +506,23 @@ class FolderShare extends EventEmitter {
         const name = str(u.searchParams.get('name'), 255);
         if (!name || /[/\\\u0000-\u001f]/.test(name) || name === '.' || name === '..' || p === root) return done(400);
         const to = path.join(path.dirname(p), name);
-        if (fs.existsSync(to)) return done(412);
-        await fsp.rename(p, to);
-        return done(200, JSON.stringify(entry(to, await fsp.stat(to))));
+        if (to !== p && fs.existsSync(to)) {
+          // The name it already has under another case (or accent spelling): on a Mac or Windows the
+          // new name "exists" because it is this same file, not another one. A folder that really
+          // holds both spellings lists the new one itself, and that stays a clash.
+          const names = await fsp.readdir(path.dirname(p)).catch(() => []);
+          const [a, b] = await Promise.all([fsp.lstat(p).catch(() => null), fsp.lstat(to).catch(() => null)]);
+          if (names.includes(name) || !a || !b || a.ino !== b.ino || a.dev !== b.dev) return done(412);
+        }
+        // Gone since the phone listed it (deleted or moved on this computer): not found,
+        // as stat and list answer, not a server error.
+        try {
+          if (to !== p) await fsp.rename(p, to);
+          return done(200, JSON.stringify(entry(to, await fsp.stat(to))));
+        } catch (e) {
+          if (e.code === 'ENOENT') return done(404);
+          throw e;
+        }
       }
       default:
         return done(405);

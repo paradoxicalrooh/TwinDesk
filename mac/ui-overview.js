@@ -26,7 +26,13 @@ UI.tab({
     const ipInput = el('input', { type: 'text', placeholder: '192.168.1.20', autocomplete: 'off', spellcheck: false, attrs: { 'aria-label': tr('Address') } });
     const ipBtn = UI.button(tr('Connect'), () => api.connectAddress(ipInput.value), 'small primary');
     ipInput.onkeydown = (e) => { if (e.key === 'Enter') ipBtn.click(); };
-    const ipRow = UI.row(tr('Connect by address'), '', [ipInput, ipBtn], { literal: true });
+    const ipRow = UI.row(tr('Connect by address'), '', [el('span', { class: 'field-go' }, [ipInput, ipBtn])], { literal: true });
+
+    // Bluetooth: a tablet near that isn't on this network (Let computers connect on it); Find lists them.
+    const bleFindBtn = UI.button(tr('Find'), () => api.bleFind(), 'small');
+    const bleRow = UI.row(tr('Connect over Bluetooth'), tr('For a tablet that isn’t on this network. Turn on Let computers connect there.'), [bleFindBtn], { literal: true });
+    const bleList = el('div');
+    let bleKey = '';
 
     // ---- nearby ----
     const discRow = UI.row('', '', [], { literal: true });
@@ -37,12 +43,15 @@ UI.tab({
     const bleSw = UI.switch((v) => api.setNet({ ble: v }), { label: tr('Bluetooth with phones') });
     const blePcSw = UI.switch((v) => api.setNet({ blePc: v }), { label: tr('Bluetooth with computers') });
     const bleRows = [UI.row(tr('Bluetooth with phones'), '', [bleSw]), UI.row(tr('Bluetooth with computers'), '', [blePcSw])];
+    // A phone that opens TwinDesk takes the session by itself; on, whoever is connected stays (hostpair.js, pairing.js keep).
+    const keepSw = UI.switch((v) => api.setNet({ keepDevice: v }), { label: tr('Keep the connected device') });
+    const keepRow = UI.row(tr('Keep the connected device'), tr('A phone or tablet that opens TwinDesk doesn’t take over from the device in use. Connect it from here, or disconnect first.'), [keepSw]);
     const refresh = UI.button(tr('Refresh'), () => { // the list empties and fills again with whoever answers
       api.refreshDiscovery();
       refresh.disabled = true;
       refresh.textContent = tr('Looking…');
       setTimeout(() => { refresh.disabled = false; refresh.textContent = tr('Refresh'); }, 1500);
-    }, 'small');
+    }, 'small grow');
 
     // ---- hero ----
     const WHERE = { driving: 'You’re using {name}', driven: '{name} is using {me}' };
@@ -63,6 +72,12 @@ UI.tab({
     wifiBtn.hidden = true;
     const hotspotBtn = UI.button(tr('Connect with hotspot'), () => api.netWifi('hotspot'), 'small'); // a phone's, this Mac joins
     hotspotBtn.hidden = true;
+    const how = UI.iphone ? UI.iphone.slider() : null; // an iPhone: Hybrid | TwinDesk | ANCS
+    const androidConn = UI.android ? UI.android.card() : null; // an Android phone: the same popup for it (shared/ui-android.js)
+    // iPhone or iPad: the popup that checks this computer, pairs and says what works (shared/ui-iphone.js).
+    const iphoneConn = UI.iphone && api.qrPair ? UI.card(window.I18n.t('iPhone or iPad'), [UI.row(window.I18n.t('Connect an iPhone or iPad'),
+      window.I18n.t('The TwinDesk app with a QR code, its notifications over Bluetooth, or both.'),
+      [UI.button(window.I18n.t('Connect'), () => UI.iphone.connect(), 'small primary')])]) : null;
     const hero = el('div', { class: 'card hero' }, [
       el('div', { class: 'hero-devices' }, [
         el('div', { class: 'hero-device' }, [el('div', { class: 'device mac' }), macName]),
@@ -71,12 +86,13 @@ UI.tab({
       ]),
       status,
       sessionBtns,
+      how && how.el,
       el('div', { class: 'hero-actions' }, [wifiBtn, hotspotBtn]),
     ]);
 
     // ---- permissions missing after Setup (it shows only once): a row here, the switches in General ----
     const PERMS = [['screen', 'Screen Recording', (p) => p.screen !== 'granted'], ['accessibility', 'mac.accessibility', (p) => !p.accessibility], ['inputMonitoring', 'Input Monitoring', (p) => p.inputMonitoring === false]];
-    const permRow = UI.row('', '', [UI.button(tr('Open General'), () => UI.go('general'), 'small primary')], { literal: true });
+    const permRow = UI.row('', '', [UI.button(tr('Open General'), () => UI.goSection('general', 'Permissions'), 'small primary')], { literal: true });
     const permCard = UI.card('', [permRow]);
 
     // ---- a connected phone's wireless debugging (shared/ui-adb.js) and pairing by QR code (shared/ui-qrpair.js) ----
@@ -97,9 +113,11 @@ UI.tab({
     body.append(UI.groupedSections([
       { id: 'nearby', title: tr('Nearby'), cards: [
           permCard,
-          UI.card('', [addrRow, ipRow]),
+          UI.card('', [addrRow, ipRow, bleRow, bleList]),
           UI.card(tr('Nearby'), [discRow, foundList], { actions: [refresh] }),
           ...(qrPair ? [qrPair.el] : []),
+          ...(androidConn ? [androidConn] : []),
+          ...(iphoneConn ? [iphoneConn] : []),
           hero,
           returnCard,
       ] },
@@ -111,6 +129,7 @@ UI.tab({
       // without a connected phone).
       { id: 'adb', title: tr('Wireless debugging'), cards: [adb.el] },
       { id: 'settings', title: tr('Settings'), cards: [
+          UI.card('', [keepRow]),
           UI.card(tr('Bluetooth'), bleRows),
           ...(unlockCard ? [unlockCard] : []),
           ...(doctor ? [doctor.el] : []),
@@ -185,6 +204,7 @@ UI.tab({
       const p = UI.names(s);
       bleSw.set(!s.net || s.net.ble !== false);
       blePcSw.set(!!s.net && s.net.blePc === true);
+      keepSw.set(!!s.net && s.net.keepDevice === true);
       const c = s.client;
       const g = s.guest || { status: {}, hosts: [] };
       const returning = s.phone && s.phone.returning;
@@ -198,6 +218,14 @@ UI.tab({
       const gp = g.pairing;
       ipBtn.disabled = !!cn.busy || !!(gp && gp.phase !== 'failed');
       const staleHint = c && ((cn.pending && cn.pending.id === c.id) || (cn.inviting && cn.inviting.id === c.id));
+      const ba = s.bleAndroid || { scanning: false, tablets: [] };
+      bleFindBtn.disabled = !!ba.scanning;
+      bleFindBtn.textContent = ba.scanning ? tr('Looking…') : tr('Find');
+      const bk = JSON.stringify([ba.tablets, ba.scanning]);
+      if (bk !== bleKey) {
+        bleKey = bk;
+        bleList.replaceChildren(...ba.tablets.map((t) => UI.row(t.name, tr('Nearby over Bluetooth'), [UI.button(tr('Connect'), () => api.connectBle(t.id), 'small primary')], { literal: true })));
+      }
       ipRow.setHint(gp && gp.phase === 'failed' ? gp.error : staleHint ? '' : cn.messageKey ? tr(cn.messageKey, cn.messageVars) : cn.error ? cn.message : tr(cn.message || ''));
       ipRow.hint.classList.toggle('bad', !!(cn.error || (gp && gp.phase === 'failed')));
 
@@ -268,6 +296,8 @@ UI.tab({
       againBtn.hidden = !(gStopped || gBusy);
       againBtn.textContent = gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect');
       sessionBtns.hidden = discBtn.hidden && againBtn.hidden;
+      if (how) how.update(s);
+      if (iphoneConn) iphoneConn.hidden = !!(UI.isIphone && UI.isIphone(s) && UI.anyConnected(s));
       status.classList.toggle('bad', !!bad);
       const n = s.net || {};
       wifiOn = (n.why || []).includes('user') || !!n.linked; // made for the screen or files too
@@ -294,10 +324,10 @@ UI.tab({
           const r = UI.row(x.name, online ? tr('Connected') : tr('Last seen {time}', { time: UI.ago(x.lastSeen) }),
             [online ? el('span', { class: 'pill good', text: tr('Online') }) : null,
               // Wake it over the network (it told us how while connected).
-              !online && wk[x.id] ? UI.button(s.wake.last && s.wake.last.id === x.id && Date.now() - s.wake.last.at < 20000 ? tr('Waking…') : tr('Wake'), () => api.wakePeer(x.id), 'small') : null,
+              !online && wk[x.id] ? UI.button(s.wake.last && s.wake.last.id === x.id && Date.now() - s.wake.last.at < 20000 ? tr('Waking…') : tr('Wake'), () => api.wakePeer(x.id), 'small grow') : null,
               // Switch to it (nearby): whatever the session is now, it ends.
               !online && near.has(x.id) ? UI.button(c ? tr('Switch') : tr('Connect'), () => api.pairWith(x.id), 'small') : null,
-              UI.button(tr('Forget'), () => api.forget(x.id), 'small')], { literal: true });
+              UI.button(tr('Forget'), () => api.forget(x.id), 'small grow')], { literal: true });
           r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
           r.classList.add('with-ico');
           return r;

@@ -240,6 +240,12 @@ test('local portals between displays on this Mac: validation, warp without switc
     a.settings.kvm.portalsByPeer.offline = [lr];
     assert.strictEqual(a.kvm.setPortals([lr, rl], 'self'), false, 'a saved remote portal already owns this edge');
     delete a.settings.kvm.portalsByPeer.offline;
+    // Rules saved by an older version have no names: the first read names them and saves them.
+    a.settings.kvm.portalsByPeer.self = [lr];
+    a.kvm.portalView();
+    assert.strictEqual(a.settings.kvm.portalsByPeer.self[0].source.name, 'Left', 'old rule named on first read');
+    assert.strictEqual(a.settings.kvm.portalsByPeer.self[0].target.name, 'Right');
+    delete a.settings.kvm.portalsByPeer.self;
     assert.strictEqual(a.kvm.setPortals([lr, rl], 'self'), true, 'local rules saved');
 
     a.settings.kvm.portalsOn = true;
@@ -251,6 +257,31 @@ test('local portals between displays on this Mac: validation, warp without switc
     assert.strictEqual(cfg.portals[0].local, true);
     assert.deepStrictEqual(cfg.portals[0].modifiers, ['Command'], 'local portal keeps its held modifier');
     assert.strictEqual(cfg.portals[0].target.display, '12');
+
+    // Saved with display names; when the OS swaps the ids of Left and Right, the portals follow the monitors.
+    assert.strictEqual(a.settings.kvm.portalsByPeer.self[0].source.name, 'Left', 'saved with the display name');
+    const named = displays;
+    displays = [{ ...named[0], id: '12' }, named[1], { ...named[2], id: '10' }];
+    a.layoutSync.displaysChanged();
+    await sleep(50);
+    a.kvm.config();
+    const swapped = a.helper.last('kvmConfig').portals;
+    assert.strictEqual(swapped.length, 2);
+    assert.strictEqual(swapped[0].source.display, '12', 'Left is now 12');
+    assert.strictEqual(swapped[0].target.display, '10', 'Right is now 10');
+    // Right gone and a second display named Left: the ends named Right are unmatched, nothing reaches the helper.
+    displays = [{ ...named[0], id: '12' }, named[1], { ...named[2], id: '10', name: 'Left' }];
+    a.layoutSync.displaysChanged();
+    await sleep(50);
+    a.kvm.config();
+    assert.deepStrictEqual(a.helper.last('kvmConfig').portals, []);
+    const shown = a.kvm.portalView().peers.find((p) => p.id === 'self').rules;
+    assert.ok(shown[0].target.unmatched && shown[1].source.unmatched, 'the ends named Right show as unavailable');
+    assert.ok(!shown[0].source.unmatched, 'an id that still has its name is kept');
+    displays = named;
+    a.layoutSync.displaysChanged();
+    await sleep(50);
+    a.kvm.config();
 
     assert.strictEqual(a.kvm.portalIds.has(cfg.portals[0].id), false, 'local warps never select a remote session');
     a.settings.kvm.linked = false;
@@ -277,6 +308,53 @@ test('local portals between displays on this Mac: validation, warp without switc
     assert.deepStrictEqual(a.helper.last('kvmConfig').portals, [], 'rules with disconnected displays are ignored');
   } finally {
     close(A);
+  }
+});
+
+test('hold-key fluidity: held Command crosses to peer and stays live for immediate return without re-pressing', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    await pair(B, A);
+    await waitFor(() => linked(A, B), 'linked');
+    const a = mac(A, [{ id: '1', name: 'Built-in', x: 0, y: 0, w: 1000, h: 600, primary: true }]);
+    const b = mac(B, [{ id: '9', name: 'Studio', x: 0, y: 0, w: 2000, h: 1000, primary: true }]);
+    a.layoutSync.displaysChanged(); b.layoutSync.displaysChanged();
+    await waitFor(() => (a.layoutSync.allDisplays()[B.id] || []).length && (b.layoutSync.allDisplays()[A.id] || []).length, 'displays exchanged');
+    await sleep(50);
+
+    const rule = { id: 'cmd1', source: { display: '1', side: 'right', from: 0, to: 1 }, target: { display: '9', side: 'left', from: 0, to: 1 }, modifiers: ['Command'], key: '' };
+    assert.ok(a.kvm.setPortals([rule], B.id), 'saved');
+    a.settings.kvm.portalsOn = true;
+    a.settings.kvm.portalKeys = 'both';
+    a.kvm.config();
+    const cfg = a.helper.last('kvmConfig');
+
+    // Cross while Command (bit 1) is already held before capture starts.
+    const takes = [];
+    B.hub.bus.on(T.KVM_TAKE, (m) => takes.push(m));
+    a.helper.emit('event', 'portal', { id: cfg.portals[0].id, offset: 0.5, crossingFlags: 1 });
+    await waitFor(() => b.kvm.mode === 'driven', 'B driven');
+    await waitFor(() => a.helper.sent.some((c) => c.name === 'crossingWatch'), 'A starts watching modifier changes');
+
+    assert.strictEqual(takes[0].portalMods, true, 'KVM_TAKE advertises portal modifier state');
+    assert.strictEqual(takes[0].crossingFlags, 1, 'held Command travels with KVM_TAKE');
+    assert.deepStrictEqual(b.helper.last('crossingFlags'), { flags: 1 }, 'B helper immediately sees held Command for return');
+    const arm = b.helper.last('armReturn');
+    assert.deepStrictEqual(arm.portals[0].modifiers, ['Command'], 'return portal requires Command');
+
+    // Releasing and re-pressing Command while driving streams k.mod live to B.
+    a.helper.emit('event', 'ev', { ev: { t: T.K_CROSSING_MODIFIERS, flags: 0 } });
+    await waitFor(() => b.helper.last('crossingFlags')?.flags === 0, 'B sees Command released');
+    a.helper.emit('event', 'ev', { ev: { t: T.K_CROSSING_MODIFIERS, flags: 1 } });
+    await waitFor(() => b.helper.last('crossingFlags')?.flags === 1, 'B sees Command held again');
+
+    // Returning home resets B helper crossingFlags to 0.
+    b.helper.emit('event', 'return', { side: 'left', offset: 0.5, portal: 0, portalOffset: 0.5 });
+    await waitFor(() => a.kvm.mode === 'home' && b.kvm.mode === 'home', 'both home');
+    assert.deepStrictEqual(b.helper.last('crossingFlags'), { flags: 0 }, 'B clears crossingFlags on release');
+  } finally {
+    close(A, B);
   }
 });
 

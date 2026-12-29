@@ -156,7 +156,7 @@
       const mirrorRow = UI.row(tr('Open phone apps in a window'), '', [sw.mirror.el]);
       const liveRow = UI.row(tr('Edit documents in place'), tr('Open the original file on the other computer, so changes are saved where it is stored. When this is off, a copy is opened and removed when TwinDesk quits.'), [sw.live.el]);
       const winRow = UI.row(tr('App windows'), tr('Show an app’s own window from the other computer, for apps without a document or web page'), [sw.windows.el]);
-      const what = UI.card(tr('Continue'), [webRow, videoRow, docRow, liveRow, winRow, appRow, mirrorRow]);
+      const what = UI.card(tr('Continue'), [UI.picRows([[webRow, 'rz-web'], [videoRow, 'rz-video'], [docRow, 'rz-docs'], [liveRow, 'rz-live'], [winRow, 'rz-window'], [appRow, 'rz-apps'], [mirrorRow, 'rz-mirror']])]);
 
       // An allowlist: the apps found so far, each with its switch, how often it was sent, and Remove.
       const allowList = (list, newKey, title, empty) => {
@@ -179,7 +179,7 @@
               const s = UI.switch((v) => api.rezumeDo({ a: 'allow', list, app: r.app, on: v }), { label: r.name });
               s.set(r.on);
               s.disable(!on);
-              const remove = UI.button(tr('Remove'), () => api.rezumeDo({ a: 'forget', list, app: r.app }), 'small');
+              const remove = UI.button(tr('Remove'), () => api.rezumeDo({ a: 'forget', list, app: r.app }), 'small grow');
               const hint = r.sent ? tr(r.sent === 1 ? 'Sent once · last on {date}' : 'Sent {count} times · last on {date}', { count: r.sent, date: day(r.last) })
                 : tr('Found on {date} · not sent yet', { date: day(r.found) });
               const row = UI.row(r.name, hint, [s.el, remove], { literal: true });
@@ -193,15 +193,20 @@
       const fileList = allowList('files', 'newFiles', 'Documents from these apps', 'No apps yet. An app is added here the first time one of its documents is offered.');
 
       const sendRow = UI.row(tr('Send from this device'), '', [sw.send.el]);
+      // Send what's in front with a shortcut (#430): 2 to 4 keys, from any app.
+      const keyOk = (acc) => { const n = acc.split('+').length; return n >= 2 && n <= 4; };
+      const keyRec = UI.keyRecorder ? UI.keyRecorder((acc) => api.setReZume({ hotkey: acc }), { valid: keyOk }) : null;
+      const keyClear = UI.button(tr('Clear'), () => api.setReZume({ hotkey: '' }), 'small');
+      const keyRow = keyRec ? UI.row(tr('Shortcut to send what’s in front'), '', [keyRec.el, keyClear]) : null;
       const recvRow = UI.row(tr('Receive from {name}'), '', [sw.receive.el]);
       const pushRow = UI.row(tr('Open received items automatically'), '', [sw.push.el]);
-      const ways = UI.card(tr('Sharing'), [sendRow, recvRow, pushRow]);
+      const ways = UI.card(tr('Sharing'), [sendRow, keyRow, recvRow, pushRow].filter(Boolean));
 
       const notifyRow = UI.row(tr('Notification'), '', [sw.notify.el]);
       const barRow = UI.row(mac ? tr('Dock') : linux ? tr('Taskbar or dock') : tr('Taskbar'), '', [sw.taskbar.el]);
       const trayRow = UI.row(mac ? tr('Menu bar') : tr('Tray'), '', [sw.tray.el]);
       const tabRow = UI.row(tr('Apps and Phone pages'), '', [sw.tab.el]);
-      const where = UI.card(tr('Show in'), [notifyRow, barRow, trayRow, tabRow]);
+      const where = UI.card(tr('Show in'), [UI.picRows([[notifyRow, 'pop-twindesk'], [barRow, 'at-bar'], [trayRow, mac ? 'at-menubar' : 'at-tray'], [tabRow, 'at-page']])]);
 
       body.append(askCard, withCard, note, offer.el, now, info, what, ways, winList.el, fileList.el, where);
 
@@ -233,6 +238,12 @@
         winList.update(Array.isArray(h.windowApps) ? h.windowApps : [], !!h.on);
         fileList.update(Array.isArray(h.fileApps) ? h.fileApps : [], !!(h.on && h.docs));
         offer.update(s, true);
+        if (keyRow) {
+          keyRec.set(h.hotkey || '');
+          keyClear.disabled = !h.hotkey;
+          keyRow.setHint(linux && s.session && s.session.type === 'wayland' ? tr('Wayland gives apps no shortcuts of their own.')
+            : h.hotkeyError ? tr('Another app uses this shortcut') : tr('The page, document or app in use here opens on the other device.'));
+        }
         const phone = !!h.phone;
         appRow.hidden = mirrorRow.hidden = !phone;
         liveRow.hidden = winRow.hidden = phone;
